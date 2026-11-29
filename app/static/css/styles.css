@@ -181,7 +181,56 @@ main:focus { outline: none; }
   box-shadow: var(--shadow);
   animation: rise 0.55s var(--ease) both; /* plays each time a section is shown */
 }
-#location { margin-top: -2.75rem; position: relative; z-index: 2; box-shadow: var(--shadow-lift); }
+
+/* ------------------------------------------------------------ steps: one shows at a time */
+.steps {
+  position: relative; z-index: 2; margin-top: -2.75rem; /* rests on the header's lower edge */
+  display: flex; flex-wrap: wrap; gap: 0.4rem;
+  padding: 0.45rem; border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lift);
+}
+.steps [role="tab"] {
+  display: inline-flex; align-items: center; gap: 0.55rem;
+  min-height: 44px; padding: 0.35rem 1rem 0.35rem 0.5rem;
+  border: 1.5px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text); font-weight: 700; cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+  animation: fade 0.3s ease both; /* a step appears gently when it becomes available */
+}
+.steps [role="tab"]:hover { background: var(--surface-2); border-color: var(--border); }
+.steps [role="tab"][aria-selected="true"] {
+  background: linear-gradient(135deg, var(--primary), var(--primary-2));
+  color: var(--on-primary); border-color: transparent;
+}
+.steps .step { width: 1.75rem; height: 1.75rem; border-radius: 9px; font-size: 0.9rem; }
+.steps [aria-selected="true"] .step { background: var(--on-primary); color: var(--primary-strong); }
+#tab-method { margin-inline-start: auto; padding-inline: 1rem; } /* the explainer sits apart */
+
+.subtabs {
+  display: flex; flex-wrap: wrap; gap: 0.3rem; width: fit-content; max-width: 100%;
+  margin: 1.1rem 0 0.9rem; padding: 0.3rem;
+  border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border);
+}
+.subtabs [role="tab"] {
+  min-height: 40px; padding: 0.35rem 0.95rem; border: 0; border-radius: 9px;
+  background: transparent; color: var(--text); font-weight: 700; cursor: pointer;
+}
+.subtabs [role="tab"]:hover { background: var(--surface); }
+.subtabs [role="tab"][aria-selected="true"] {
+  background: var(--surface); color: var(--primary-strong);
+  box-shadow: inset 0 -3px 0 var(--primary), var(--shadow); /* not colour alone: a bar marks it */
+}
+@media screen {
+  /* On screen the selected tab names the list; printed, the headings do. */
+  .plan-sections [role="tabpanel"] > h3 {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+}
+#air-status:empty, #speech-status:empty { display: none; }
+.next-step { display: flex; justify-content: flex-end; margin: 1.1rem 0 0; }
+.plan-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1.5rem; }
+.plan-foot .disclaimer { flex: 1 1 24rem; }
 
 .step {
   display: inline-grid; place-items: center;
@@ -465,6 +514,114 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--primary
 }
 .chip-btn:hover { border-color: var(--primary); background: var(--surface); transform: translateY(-1px); }
 
+/* ------------------------------------------------------------ wide screens: panels use the width */
+@media (min-width: 64rem) {
+  .place-results { grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); }
+
+  #air {
+    display: grid; column-gap: 2rem; align-content: start;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-areas:
+      "title title"
+      "status status"
+      "summary hours-title"
+      "summary hours"
+      "summary chart"
+      "advice chart"
+      "pollutants chart"
+      "attribution next";
+  }
+  #air > h2 { grid-area: title; }
+  #air > #air-status { grid-area: status; margin: 0 0 0.6rem; }
+  #air > .air-grid { grid-area: summary; align-self: start; grid-template-columns: minmax(9rem, 12rem) 1fr; gap: 1rem; }
+  #air > h3 { grid-area: hours-title; margin: 0 0 0.4rem; }
+  #air > .chips { grid-area: hours; margin: 0 0 0.25rem; }
+  #air > .chart { grid-area: chart; margin: 0.5rem 0 0; }
+  #air > .advice { grid-area: advice; margin: 1rem 0 0; }
+  #air > details { grid-area: pollutants; }
+  #air > .attribution { grid-area: attribution; align-self: end; margin: 0.75rem 0 0; }
+  #air > .next-step { grid-area: next; align-self: end; margin: 0.75rem 0 0; }
+  .aqi-dial { width: min(8.5rem, 100%); }
+  .aqi-number { font-size: 2.5rem; }
+  .stats { grid-template-columns: 1fr; gap: 0.45rem; }
+  .stats div { padding: 0.45rem 0.8rem; }
+  .stats dd { font-size: 1.1rem; }
+
+  #household > .hint { margin-bottom: 0.8rem; }
+  #profile-form {
+    display: grid; gap: 0.8rem 1rem; align-items: start;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #profile-form fieldset { margin: 0; padding: 0.65rem 0.95rem 0.45rem; }
+  #profile-form .field-grid { grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); gap: 0.55rem 0.75rem; align-items: end; }
+  #profile-form fieldset .field:has(select) { grid-column: span 2; }
+  #profile-form .field { margin: 0; }
+  #profile-form > .field { align-self: end; max-width: none; }
+  #profile-form .checks { margin: 0.45rem 0 0.2rem; gap: 0; }
+  #profile-form .check { min-height: 2.25rem; }
+  #plan-button { align-self: end; justify-self: start; }
+  #plan-status { grid-column: 1 / -1; margin: 0; }
+
+  .plan-summary {
+    display: grid; gap: 0 2rem; align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .plan-summary .impact-summary { margin-top: 0.9rem; }
+  .plan-summary .impact-summary h3 { margin-top: 0; }
+  .plan-summary .impact-cards { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.55rem; }
+  .impact-card { padding: 0.7rem 0.85rem; }
+  .impact-value { font-size: 1.35rem; }
+  .impact-sub { font-size: 0.88rem; }
+  .plan-sections .plan-list { grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 0.6rem; }
+  .community { margin-top: 0; }
+  /* A plan is the longest step: tighter type so a typical one fits the screen. */
+  .plan-lead .headline { font-size: 1.15rem; margin-top: 0.4rem; }
+  .plan-lead .risk { padding: 0.6rem 0.9rem; font-size: 0.95rem; }
+  .plan-summary .impact-summary h3 { font-size: 1rem; }
+  .impact-card { padding: 0.55rem 0.75rem; }
+  .impact-label { font-size: 0.9rem; }
+  .impact-value { font-size: 1.2rem; }
+  .impact-sub { font-size: 0.82rem; line-height: 1.4; }
+  .dose-meter { margin-top: 0.6rem; }
+  .plan-sections .subtabs { margin: 0.5rem 0 0.5rem; }
+  .plan-sections .plan-item { padding: 0.65rem 0.9rem; font-size: 0.93rem; line-height: 1.45; }
+  .plan-sections .plan-item p, .plan-sections .item-title { margin-bottom: 0.25rem; }
+  .plan-sections .item-why { font-size: 0.88rem; }
+  .plan-foot .disclaimer { margin: 0.5rem 0 0; font-size: 0.82rem; }
+  .plan-foot .next-step { margin: 0.5rem 0 0; }
+}
+
+/* ------------------------------------------------------------ one screen on laptops and desktops
+   The page fits the window and doesn't scroll: one step shows at a time. Only a panel whose
+   content is taller than the window (a long plan, or a page zoomed in) scrolls, by itself.
+   Phones and small windows keep the ordinary scrolling page, so nothing is ever cut off. */
+@media screen and (min-width: 64rem) and (min-height: 34rem) {
+  body {
+    height: 100vh; height: 100dvh; overflow: hidden;
+    display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .wrap { width: min(1320px, 100% - 3rem); }
+  .site-header { padding: 0.7rem 0 3rem; }
+  .header-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; }
+  .brand { font-size: 1.5rem; }
+  .brand-sub { font-size: 0.9rem; }
+  .logo { width: 42px; height: 42px; }
+  .tagline { display: none; }
+  .pills { margin: 0; }
+  .pills li { padding: 0.2rem 0.7rem; font-size: 0.82rem; }
+  .steps { margin-top: -2.3rem; }
+  main { min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 0.8rem; padding-bottom: 0.4rem; }
+  main > .card {
+    min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+    padding: 1.2rem 1.6rem;
+  }
+  h2 { font-size: 1.3rem; }
+  .chat-log { max-height: min(28rem, 38vh); }
+  .site-footer { padding: 0.3rem 0 0.5rem; font-size: 0.8rem; line-height: 1.45; }
+  .site-footer p { display: inline; margin: 0; }
+  .site-footer p + p:not(:empty)::before { content: " · "; }
+}
+
 /* ------------------------------------------------------------ reduced motion & print */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -476,7 +633,9 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--primary
 }
 
 @media print {
-  .site-header, .site-footer, #location, #household, #ask, #method, .plan-tools, .skip-link, #community-calc { display: none !important; }
+  .site-header, .site-footer, #location, #household, #ask, #method, .plan-tools, .skip-link, #community-calc,
+  .steps, .subtabs, .next-step { display: none !important; }
+  #plan .plan-sections [role="tabpanel"] { display: block !important; } /* every list, not only the open tab */
   body { background: #fff; color: #000; }
   .card, .plan-item, .impact-card { box-shadow: none; animation: none; break-inside: avoid; }
   .card { border: none; }

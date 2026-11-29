@@ -82,8 +82,47 @@ function currentLanguage() {
 
 // ------------------------------------------------------------------ helpers
 
+/** Make a step's tab available: a step appears once there is something in it. */
 function reveal(id) {
-  $(id).hidden = false;
+  $(`tab-${id}`).hidden = false;
+}
+
+// ------------------------------------------------------------------ tabs (WAI-ARIA tabs pattern)
+
+/** Show the panel of `tab` and hide the other panels of its tab list. */
+function selectTab(tab, { focus = false } = {}) {
+  for (const other of tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')) {
+    const selected = other === tab;
+    other.setAttribute("aria-selected", String(selected));
+    other.tabIndex = selected ? 0 : -1;
+    $(other.getAttribute("aria-controls")).hidden = !selected;
+  }
+  if (focus) tab.focus();
+}
+
+/** Open a step. With `focus`, its heading takes focus, so keyboard and screen-reader users follow. */
+function showStep(id, { focus = false } = {}) {
+  reveal(id);
+  selectTab($(`tab-${id}`));
+  if (focus) $(`${id}-title`).focus();
+}
+
+function initTabs(tablist) {
+  tablist.addEventListener("click", (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) selectTab(tab);
+  });
+  // Arrow keys move between tabs (the other way round in right-to-left text); Home and End jump.
+  tablist.addEventListener("keydown", (event) => {
+    const tabs = [...tablist.querySelectorAll('[role="tab"]:not([hidden])')];
+    const index = tabs.indexOf(event.target);
+    if (index < 0) return;
+    const ahead = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
+    const moves = { ArrowRight: index + ahead, ArrowLeft: index - ahead, Home: 0, End: tabs.length - 1 };
+    if (!(event.key in moves)) return;
+    event.preventDefault();
+    selectTab(tabs[(moves[event.key] + tabs.length) % tabs.length], { focus: true });
+  });
 }
 
 function setBusy(button, busy) {
@@ -157,9 +196,10 @@ async function selectPlace(place, { focus = true, note = "" } = {}) {
     const report = await api.air(state.place);
     renderAir(report);
     save({ place: state.place });
-    ["air", "household", "ask"].forEach(reveal);
+    ["household", "ask"].forEach(reveal);
+    showStep("air", { focus });
     setStatus("location-status", `Showing live air quality for ${state.place.name}.${note}`, "ok");
-    if (focus) $("air-title").focus();
+    setStatus("air-status", note.trim()); // how precise a device location was, where it is seen
   } catch (error) {
     setStatus("location-status", error.message, "error");
   } finally {
@@ -191,9 +231,9 @@ async function buildPlan(event) {
     renderPlan(response, { requestedLanguage: language, rtl: RTL_LANGUAGES.includes(response.plan.language) });
     state.lastImpact = response.impact;
     updateCommunity();
-    reveal("plan");
+    selectTab($("tab-routine"));
+    showStep("plan", { focus: true });
     setStatus("plan-status", "Your plan is ready.", "ok");
-    $("plan-title").focus();
   } catch (error) {
     setStatus("plan-status", error.message, "error");
   } finally {
@@ -218,6 +258,7 @@ function stopSpeaking() {
   window.speechSynthesis?.cancel();
   serverClip?.pause();
   serverClip = null;
+  setStatus("speech-status", "");
   const button = $("speak-button");
   button.setAttribute("aria-pressed", "false");
   button.querySelector(".label").textContent = "Read aloud";
@@ -261,7 +302,7 @@ async function speakOnServer(language) {
   const run = speechRun;
   showSpeaking();
   setStatus(
-    "plan-status",
+    "speech-status",
     `This browser has no ${languageName(language)} voice, so AirCompass's own voice is reading. It sounds robotic.`,
   );
   const parts = speechParts(planSpeech(state.plan));
@@ -283,7 +324,7 @@ async function speakOnServer(language) {
   } catch (error) {
     if (run !== speechRun) return;
     stopSpeaking();
-    setStatus("plan-status", `Read-aloud stopped: ${error.message}`, "error");
+    setStatus("speech-status", `Read-aloud stopped: ${error.message}`, "error");
   }
 }
 
@@ -329,7 +370,7 @@ function toggleSpeech() {
     stopSpeaking();
     if (event.error !== "interrupted" && event.error !== "canceled") {
       setStatus(
-        "plan-status",
+        "speech-status",
         `Read-aloud stopped because the browser's voice failed (${event.error}). Please try again.`,
         "error",
       );
@@ -407,6 +448,10 @@ function init() {
   fillForm($("profile-form"), saved.profile);
   if (saved.language) $("language").value = readLanguage(saved.language);
 
+  document.querySelectorAll('[role="tablist"]').forEach(initTabs);
+  for (const button of document.querySelectorAll("[data-step]")) {
+    button.addEventListener("click", () => showStep(button.dataset.step, { focus: true }));
+  }
   $("search-form").addEventListener("submit", searchPlaces);
   $("geo-button").addEventListener("click", useMyLocation);
   $("profile-form").addEventListener("submit", buildPlan);

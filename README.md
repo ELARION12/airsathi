@@ -364,7 +364,13 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
 - **Structure.** Semantic landmarks, a skip link, a single `h1` with ordered headings, and a
   `<label>` for every control.
 - **Announcements.** Live regions announce status and errors, and the chat is a `role="log"`.
-- **Focus.** Focus moves to each new section once it loads, and focus styles are visible.
+- **One screen, step by step.** The steps (place, air now, household, plan, ask, how it works)
+  are tabs that follow the WAI-ARIA tabs pattern (arrow keys, Home and End). On a laptop or
+  desktop the page fits the window and doesn't scroll: one step shows at a time, laid out
+  across the width, and the plan's lists are tabs of their own. Only a panel whose content is
+  taller than the window (a long plan, or a page zoomed in) scrolls, inside itself. Phones and
+  small windows get the ordinary scrolling page, so nothing is ever cut off.
+- **Focus.** Focus moves to each step's heading as it opens, and focus styles are visible.
 - **Charts.** The forecast chart has an SVG `<title>` and `<desc>` that summarise it, plus a
   full data table.
 - **Contrast.** AQI badge text colour is computed to meet ≥ 4.5:1 contrast for every band.

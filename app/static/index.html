@@ -47,9 +47,18 @@
   <main id="main" class="wrap" tabindex="-1">
     <noscript><p class="notice">AirCompass needs JavaScript to fetch live air-quality data.</p></noscript>
 
+    <div class="steps" role="tablist" aria-label="Steps">
+      <button type="button" role="tab" id="tab-location" aria-controls="location" aria-selected="true"><span class="step" aria-hidden="true">1</span> Your place</button>
+      <button type="button" role="tab" id="tab-air" aria-controls="air" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">2</span> Air now</button>
+      <button type="button" role="tab" id="tab-household" aria-controls="household" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">3</span> Household</button>
+      <button type="button" role="tab" id="tab-plan" aria-controls="plan" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">4</span> Your plan</button>
+      <button type="button" role="tab" id="tab-ask" aria-controls="ask" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">5</span> Ask</button>
+      <button type="button" role="tab" id="tab-method" aria-controls="method" aria-selected="false" tabindex="-1">How it works</button>
+    </div>
+
     <!-- 1. Location -->
-    <section id="location" class="card" aria-labelledby="location-title">
-      <h2 id="location-title"><span class="step" aria-hidden="true">1</span> Where are you?</h2>
+    <section id="location" class="card" role="tabpanel" aria-labelledby="location-title">
+      <h2 id="location-title" tabindex="-1"><span class="step" aria-hidden="true">1</span> Where are you?</h2>
       <form id="search-form" role="search" novalidate>
         <label for="place-input">State, district, sub-district, city, town or village</label>
         <p id="place-hint" class="hint">Covers every Indian state and union territory, their districts and sub-districts (tehsil, taluk, mandal, block), down to towns, villages and neighbourhoods. Places worldwide work too.</p>
@@ -69,8 +78,9 @@
     </section>
 
     <!-- 2. Air now -->
-    <section id="air" class="card" aria-labelledby="air-title" hidden>
+    <section id="air" class="card" role="tabpanel" aria-labelledby="air-title" hidden>
       <h2 id="air-title" tabindex="-1"><span class="step" aria-hidden="true">2</span> <span>The air in <span id="air-place">your area</span></span></h2>
+      <p id="air-status" class="status" role="status" aria-live="polite"></p>
       <div class="air-grid">
         <div id="aqi-badge" class="aqi-badge">
           <div class="aqi-dial">
@@ -120,11 +130,12 @@
         </div>
       </details>
       <p id="attribution" class="attribution"></p>
+      <p class="next-step"><button type="button" class="btn primary" data-step="household">Next: your household <span aria-hidden="true">→</span></button></p>
     </section>
 
     <!-- 3. Household -->
-    <section id="household" class="card" aria-labelledby="household-title" hidden>
-      <h2 id="household-title"><span class="step" aria-hidden="true">3</span> Tell us about your household</h2>
+    <section id="household" class="card" role="tabpanel" aria-labelledby="household-title" hidden>
+      <h2 id="household-title" tabindex="-1"><span class="step" aria-hidden="true">3</span> Tell us about your household</h2>
       <p class="hint">These answers stay in this browser and are only used to tailor your plan. Nothing is stored on our server.</p>
       <form id="profile-form" novalidate>
         <fieldset>
@@ -177,22 +188,6 @@
         </fieldset>
 
         <fieldset>
-          <legend>Exercise</legend>
-          <div class="field-grid">
-            <div class="field"><label for="exercise_minutes">Minutes per day</label>
-              <input id="exercise_minutes" name="exercise_minutes" type="number" inputmode="numeric" min="0" max="300" step="5" value="30" required></div>
-            <div class="field"><label for="exercise_time">Usually</label>
-              <select id="exercise_time" name="exercise_time">
-                <option value="morning" selected>Outdoors in the morning</option>
-                <option value="afternoon">Outdoors in the afternoon</option>
-                <option value="evening">Outdoors in the evening</option>
-                <option value="indoor">Indoors (gym or home)</option>
-                <option value="none">I don't exercise</option>
-              </select></div>
-          </div>
-        </fieldset>
-
-        <fieldset>
           <legend>Home</legend>
           <div class="field-grid">
             <div class="field"><label for="cooking_fuel">Cooking fuel</label>
@@ -220,6 +215,22 @@
           </div>
         </fieldset>
 
+        <fieldset>
+          <legend>Exercise</legend>
+          <div class="field-grid">
+            <div class="field"><label for="exercise_minutes">Minutes per day</label>
+              <input id="exercise_minutes" name="exercise_minutes" type="number" inputmode="numeric" min="0" max="300" step="5" value="30" required></div>
+            <div class="field"><label for="exercise_time">Usually</label>
+              <select id="exercise_time" name="exercise_time">
+                <option value="morning" selected>Outdoors in the morning</option>
+                <option value="afternoon">Outdoors in the afternoon</option>
+                <option value="evening">Outdoors in the evening</option>
+                <option value="indoor">Indoors (gym or home)</option>
+                <option value="none">I don't exercise</option>
+              </select></div>
+          </div>
+        </fieldset>
+
         <div class="field narrow"><label for="language">Language for your plan</label>
           <select id="language" name="language">
             <option value="en" selected>English</option>
@@ -241,7 +252,7 @@
     </section>
 
     <!-- 4. Plan -->
-    <section id="plan" class="card" aria-labelledby="plan-title" hidden>
+    <section id="plan" class="card" role="tabpanel" aria-labelledby="plan-title" hidden>
       <div class="plan-head">
         <h2 id="plan-title" tabindex="-1"><span class="step" aria-hidden="true">4</span> Your plan for today</h2>
         <div class="plan-tools">
@@ -250,11 +261,15 @@
           <button type="button" id="print-button" class="btn"><span aria-hidden="true">🖨️</span> Print</button>
         </div>
       </div>
+      <p id="speech-status" class="status" role="status" aria-live="polite"></p>
 
       <div id="plan-body">
-        <p id="plan-headline" class="headline"></p>
-        <p id="plan-risk" class="risk"></p>
-        <p id="plan-language-note" class="hint" hidden></p>
+        <div class="plan-summary">
+        <div class="plan-lead">
+          <p id="plan-headline" class="headline"></p>
+          <p id="plan-risk" class="risk"></p>
+          <p id="plan-language-note" class="hint" hidden></p>
+        </div>
 
         <section class="impact-summary" aria-labelledby="impact-title">
           <h3 id="impact-title">The direct impact of your choices</h3>
@@ -280,15 +295,28 @@
             <div class="bar after"><span id="bar-after-fill" class="fill"></span></div>
           </div>
         </section>
+        </div>
 
-        <h3>Your low-emission daily routine</h3>
-        <ol id="routine-list" class="plan-list"></ol>
-
-        <h3>Indoor air hacks</h3>
-        <ul id="indoor-list" class="plan-list"></ul>
-
-        <h3>Sustainable swaps</h3>
-        <ul id="swaps-list" class="plan-list"></ul>
+        <div class="plan-sections">
+          <div class="subtabs" role="tablist" aria-label="Parts of your plan">
+            <button type="button" role="tab" id="tab-routine" aria-controls="routine-panel" aria-selected="true">Daily routine</button>
+            <button type="button" role="tab" id="tab-indoor" aria-controls="indoor-panel" aria-selected="false" tabindex="-1">Indoor air hacks</button>
+            <button type="button" role="tab" id="tab-swaps" aria-controls="swaps-panel" aria-selected="false" tabindex="-1">Sustainable swaps</button>
+            <button type="button" role="tab" id="tab-together" aria-controls="together-panel" aria-selected="false" tabindex="-1">Do it together</button>
+          </div>
+          <section id="routine-panel" role="tabpanel" aria-labelledby="tab-routine">
+            <h3>Your low-emission daily routine</h3>
+            <ol id="routine-list" class="plan-list"></ol>
+          </section>
+          <section id="indoor-panel" role="tabpanel" aria-labelledby="tab-indoor" hidden>
+            <h3>Indoor air hacks</h3>
+            <ul id="indoor-list" class="plan-list"></ul>
+          </section>
+          <section id="swaps-panel" role="tabpanel" aria-labelledby="tab-swaps" hidden>
+            <h3>Sustainable swaps</h3>
+            <ul id="swaps-list" class="plan-list"></ul>
+          </section>
+          <section id="together-panel" role="tabpanel" aria-labelledby="tab-together" hidden>
 
         <section class="community" aria-labelledby="community-title">
           <h3 id="community-title">Do it together</h3>
@@ -313,13 +341,19 @@
             </div>
           </details>
         </section>
-        <p id="disclaimer" class="disclaimer"></p>
+          </section>
+        </div>
+
+        <div class="plan-foot">
+          <p id="disclaimer" class="disclaimer"></p>
+          <p class="next-step"><button type="button" class="btn" data-step="ask">Ask a follow-up question <span aria-hidden="true">→</span></button></p>
+        </div>
       </div>
     </section>
 
     <!-- 5. Ask -->
-    <section id="ask" class="card" aria-labelledby="ask-title" hidden>
-      <h2 id="ask-title"><span class="step" aria-hidden="true">5</span> Ask AirCompass</h2>
+    <section id="ask" class="card" role="tabpanel" aria-labelledby="ask-title" hidden>
+      <h2 id="ask-title" tabindex="-1"><span class="step" aria-hidden="true">5</span> Ask AirCompass</h2>
       <p class="hint">Ask about today's air in your area, such as school runs, festivals, cooking or travel.</p>
       <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation with AirCompass"></div>
       <div class="suggestions" role="group" aria-label="Suggested questions">
@@ -338,8 +372,8 @@
     </section>
 
     <!-- Methodology -->
-    <section id="method" class="card" aria-labelledby="method-title">
-      <h2 id="method-title">How AirCompass calculates impact</h2>
+    <section id="method" class="card" role="tabpanel" aria-labelledby="method-title" hidden>
+      <h2 id="method-title" tabindex="-1">How AirCompass calculates impact</h2>
       <p>Your <strong>daily smog dose</strong> is the PM2.5 an adult in your home breathes in over a day: the concentration in each place you spend time (bedroom, home, commute, exercise) × how fast you breathe there × the hours spent. Indoor levels come from a standard mass-balance model of how outdoor smog leaks in and how purifiers, sealing and indoor sources change it. We convert the dose to <strong>cigarette equivalents</strong> (22 µg/m³ for a day ≈ 1 cigarette, Berkeley Earth) and commute changes to <strong>kg of CO₂ per week</strong>.</p>
       <p>The AI writes the advice in plain language. <strong>Every number comes from this model</strong>, never from the AI.</p>
       <details id="assumptions-details">
