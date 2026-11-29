@@ -10,6 +10,9 @@ import {
   readProfile,
   searchSummary,
   speechParts,
+  FIRST_SPEECH_CHARS,
+  SPEECH_MAX_CHARS,
+  languageForPlace,
   speechLocale,
 } from "./format.js";
 import { ROUGH_METERS, accuracyText, bestPosition, locationErrorMessage, roundPoint } from "./geo.js";
@@ -177,7 +180,16 @@ async function useMyLocation() {
       fix.accuracy > ROUGH_METERS
         ? ` Your device could only place you ${within}, so this may not be your exact area. If it's wrong, search for it instead.`
         : within && ` Your device placed you ${within}.`;
-    await selectPlace(place, { note });
+    // Your own location sets the plan language to the one spoken there (searching doesn't).
+    const local = languageForPlace(place);
+    let languageNote = "";
+    if (local && local !== currentLanguage()) {
+      $("language").value = local;
+      save({ language: local });
+      languageNote = ` Language set to ${languageName(local)}, spoken in ${place.admin1}. Change it from the Language menu.`;
+      setStatus("language-status", languageNote.trim());
+    }
+    await selectPlace(place, { note: `${note || ""}${languageNote}` });
   } catch (error) {
     setStatus("location-status", locationErrorMessage(error), "error");
   } finally {
@@ -327,7 +339,7 @@ async function speakOnServer(language) {
     "plan-panel-status",
     `This browser has no ${languageName(language)} voice, so the server is reading it aloud.`,
   );
-  const parts = speechParts(planSpeech(state.plan));
+  const parts = speechParts(planSpeech(state.plan), SPEECH_MAX_CHARS, FIRST_SPEECH_CHARS);
   if (!parts.length) {
     stopSpeaking();
     return;

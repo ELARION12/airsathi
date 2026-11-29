@@ -379,15 +379,17 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
 - **Motion.** Small animations only: sections rise into view, the compass needle settles once,
   and the AQI ring fills. They all switch off with `prefers-reduced-motion`.
 - **Language.** The language picker sits beside the steps, so it can change on any step; a plan
-  on screen is rewritten in the new language. Plans come in 11 languages with correct `lang` and
+  on screen is rewritten in the new language. *Use my current location* in India sets it to the
+  language spoken in your state (Tamil in Tamil Nadu, Bengali in West Bengal, and so on). Plans come in 11 languages with correct `lang` and
   `dir` (Urdu is right-to-left), and
   **read aloud in every one of them**. The app uses the browser's own voice when it has one for
   the plan's language. When it hasn't (desktop Chrome has no Tamil voice, for one), the server
   reads it with Gemini's speech model (`gemini-3.8-flash-tts`), which sends the plan text to
   Google as the plan request already did. If Gemini fails, runs out of quota or has no key,
   [eSpeak NG](https://github.com/espeak-ng/espeak-ng), a free offline speech engine, reads it
-  instead. The page sends the plan in parts of
-  up to 1,500 characters and fetches the next part while one plays.
+  instead. The first part is a sentence or two (up to 200 characters), so speech starts in a few
+  seconds; the rest goes in parts of up to 1,500 characters, each fetched while the one before
+  plays.
 
 ## Run it
 

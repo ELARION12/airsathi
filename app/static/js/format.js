@@ -245,7 +245,7 @@ const SENTENCE_END = /[.!?।॥؟۔]$/u;
  * break between items and sentences (a very long sentence at a space), and every item ends
  * with a full stop so the voice pauses between them.
  */
-export function speechParts(text, max = SPEECH_MAX_CHARS) {
+export function speechParts(text, max = SPEECH_MAX_CHARS, first = max) {
   const pieces = String(text ?? "")
     .split(/\n+|(?<=[.!?।॥؟۔])\s+/u)
     .map((piece) => piece.trim())
@@ -257,19 +257,46 @@ export function speechParts(text, max = SPEECH_MAX_CHARS) {
     if (current) parts.push(current);
     current = "";
   };
+  // A short first part starts the speech sooner; the rest is fetched while it plays.
+  const limit = () => (parts.length ? max : first);
   for (let piece of pieces) {
-    while (piece.length > max) {
-      const space = piece.lastIndexOf(" ", max);
-      const cut = space > 0 ? space : max;
-      flush();
+    if (current && current.length + 1 + piece.length > limit()) flush();
+    while (piece.length > limit()) {
+      const size = limit();
+      const space = piece.lastIndexOf(" ", size);
+      const cut = space > 0 ? space : size;
       parts.push(piece.slice(0, cut).trim());
       piece = piece.slice(cut).trim();
     }
-    if (current && current.length + 1 + piece.length > max) flush();
     current = current ? `${current} ${piece}` : piece;
   }
   flush();
   return parts;
+}
+
+/** The first part read aloud: a sentence or two, so the server's voice starts in seconds. */
+export const FIRST_SPEECH_CHARS = 200;
+
+// The plan language most people speak in each Indian state or union territory.
+const STATE_LANGUAGES = [
+  [/tamil nadu|puducherry|pondicherry/i, "ta"],
+  [/kerala|lakshadweep/i, "ml"],
+  [/karnataka/i, "kn"],
+  [/telangana|andhra/i, "te"],
+  [/maharashtra/i, "mr"],
+  [/gujarat|dadra|daman/i, "gu"],
+  [/punjab/i, "pa"],
+  [/west bengal|tripura/i, "bn"],
+  [/jammu|kashmir/i, "ur"],
+  [/delhi|uttar pradesh|bihar|madhya pradesh|rajasthan|haryana|himachal|uttarakhand|jharkhand|chhattisgarh|chandigarh/i, "hi"],
+];
+
+/** The local plan language for a place in India, or null (outside India, or no match). */
+export function languageForPlace(place) {
+  const inIndia = String(place?.country_code ?? "").toUpperCase() === "IN" || /^india$/i.test(place?.country ?? "");
+  if (!inIndia) return null;
+  const state = String(place?.admin1 ?? "");
+  return STATE_LANGUAGES.find(([pattern]) => pattern.test(state))?.[1] ?? null;
 }
 
 /** Strip light markdown an LLM may add, keeping line breaks. */

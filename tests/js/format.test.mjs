@@ -19,6 +19,7 @@ import {
   placeKindName,
   searchSummary,
   speechParts,
+  languageForPlace,
   plainText,
   planSpeech,
   readLanguage,
@@ -273,5 +274,30 @@ describe("speechParts", () => {
     assert.ok(parts.length > 1);
     assert.ok(parts.every((part) => part.length <= 100));
     assert.equal(parts.join(" "), `${long}.`);
+  });
+});
+
+describe("speechParts with a short first part", () => {
+  it("keeps the first part short and packs the rest up to the limit", () => {
+    assert.deepEqual(speechParts("One two. Three four. Five six.", 100, 12), ["One two.", "Three four. Five six."]);
+    const parts = speechParts("word ".repeat(200), 300, 50);
+    assert.ok(parts[0].length <= 50);
+    assert.ok(parts.slice(1).every((part) => part.length <= 300));
+    assert.equal(parts.join(" ").split(/\s+/).filter((w) => w.startsWith("word")).length, 200);
+  });
+});
+
+describe("languageForPlace", () => {
+  it("picks the language spoken in an Indian state", () => {
+    assert.equal(languageForPlace({ country_code: "IN", admin1: "Tamil Nadu" }), "ta");
+    assert.equal(languageForPlace({ country_code: "in", admin1: "West Bengal" }), "bn");
+    assert.equal(languageForPlace({ country: "India", admin1: "National Capital Territory of Delhi" }), "hi");
+    assert.equal(languageForPlace({ country_code: "IN", admin1: "Jammu and Kashmir" }), "ur");
+  });
+  it("leaves the language alone elsewhere or when unsure", () => {
+    assert.equal(languageForPlace({ country_code: "GB", admin1: "England" }), null);
+    assert.equal(languageForPlace({ country_code: "IN", admin1: "Odisha" }), null);
+    assert.equal(languageForPlace({ country_code: "IN" }), null);
+    assert.equal(languageForPlace(null), null);
   });
 });
