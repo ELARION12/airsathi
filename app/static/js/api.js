@@ -1,4 +1,4 @@
-// Thin, typed-by-convention client for the AirSathi JSON API.
+// Thin, typed-by-convention client for the AirCompass JSON API.
 import { errorMessage, locationPayload } from "./format.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -33,7 +33,7 @@ async function request(path, { method = "GET", body, timeout = DEFAULT_TIMEOUT_M
     if (error?.name === "AbortError") {
       throw new ApiError("That took too long. Please check your connection and try again.", 0);
     }
-    throw new ApiError("Couldn't reach AirSathi. Please check your connection and try again.", 0);
+    throw new ApiError("Couldn't reach AirCompass. Please check your connection and try again.", 0);
   } finally {
     clearTimeout(timer);
   }
@@ -42,6 +42,7 @@ async function request(path, { method = "GET", body, timeout = DEFAULT_TIMEOUT_M
 export const api = {
   health: () => request("/api/health"),
   geocode: (query) => request(`/api/geocode?${new URLSearchParams({ q: query })}`),
+  reverse: ({ latitude, longitude }) => request(`/api/reverse?${new URLSearchParams({ latitude, longitude })}`),
   air: (place) => request(`/api/air?${new URLSearchParams(locationPayload(place))}`),
   plan: (payload) => request("/api/plan", { method: "POST", body: payload, timeout: GENAI_TIMEOUT_MS }),
   ask: (payload) => request("/api/ask", { method: "POST", body: payload, timeout: GENAI_TIMEOUT_MS }),

@@ -6,6 +6,7 @@ import {
   formatNumber,
   hourLabel,
   niceAxisMax,
+  placeKindName,
   plainText,
   textColorFor,
   timeLabel,
@@ -47,7 +48,11 @@ export function renderPlaces(places, onSelect) {
   const list = $("place-results");
   list.replaceChildren();
   for (const place of places) {
-    const button = el("button", { className: "place-btn", text: place.label, attrs: { type: "button" } });
+    const kind = placeKindName(place);
+    const button = el("button", { className: "place-btn", attrs: { type: "button" } }, [
+      el("span", { className: "place-label", text: place.label }),
+      kind ? el("span", { className: "place-kind", text: kind }) : null,
+    ]);
     button.addEventListener("click", () => onSelect(place));
     list.append(el("li", {}, [button]));
   }
@@ -81,6 +86,8 @@ export function renderAir(report) {
   const badge = $("aqi-badge");
   badge.style.setProperty("--aqi-bg", report.category.color || band.color);
   badge.style.setProperty("--aqi-fg", textColorFor(report.category.color || band.color));
+  // The ring fills as the AQI rises; 300 ("hazardous" begins) and above fill it.
+  badge.style.setProperty("--aqi-pct", String(Math.min(100, Math.round((report.us_aqi / 300) * 100))));
   setText("pm25-mean", `${formatNumber(report.pm2_5_24h_mean, 1)} µg/m³`);
   setText("cigarettes", `≈ ${formatNumber(report.cigarettes_per_day, 1)} cigarettes a day`);
   setText("observed", timeLabel(report.observed_at));
@@ -200,8 +207,8 @@ export function renderPlan(response, { requestedLanguage, rtl }) {
   setText(
     "plan-source",
     plan.source === "ai"
-      ? `Written by AI (${PROVIDER_NAMES[plan.provider] ?? plan.provider}); numbers by AirSathi's model`
-      : "Rule-based plan (AI unavailable); numbers by AirSathi's model",
+      ? `Written by AI (${PROVIDER_NAMES[plan.provider] ?? plan.provider}); numbers by AirCompass's model`
+      : "Rule-based plan (AI unavailable); numbers by AirCompass's model",
   );
   setText("plan-headline", plan.headline);
   setText("plan-risk", plan.risk_note);
@@ -261,7 +268,7 @@ function renderActionsTable(actions) {
 export function appendChat(role, text, { lang, dir } = {}) {
   const log = $("chat-log");
   const message = el("div", { className: `chat-msg ${role}` }, [
-    el("p", { className: "chat-who", text: role === "user" ? "You" : "AirSathi" }),
+    el("p", { className: "chat-who", text: role === "user" ? "You" : "AirCompass" }),
     el("p", { className: "chat-text", text: plainText(text), attrs: lang ? { lang, dir: dir ?? "ltr" } : {} }),
   ]);
   log.append(message);

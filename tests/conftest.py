@@ -5,6 +5,7 @@ No test touches the network or a real GenAI provider.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -75,6 +76,68 @@ GEOCODE_PAYLOAD: dict[str, Any] = {
         {"name": "Delhi", "latitude": 42.27, "longitude": -74.91, "admin1": "New York"},
         {"name": "Broken entry", "latitude": "not-a-number", "longitude": 1},
     ]
+}
+
+# Shaped like Nominatim's jsonv2 answers (trimmed to the fields the app reads).
+NOMINATIM_SEARCH_PAYLOAD: list[dict[str, Any]] = [
+    {
+        "lat": "12.6819",
+        "lon": "79.9888",
+        "category": "boundary",
+        "type": "administrative",
+        "addresstype": "state_district",
+        "name": "Chengalpattu",
+        "address": {
+            "state_district": "Chengalpattu",
+            "state": "Tamil Nadu",
+            "country": "India",
+            "country_code": "in",
+        },
+    },
+    {
+        "lat": "12.9249",
+        "lon": "80.1275",
+        "category": "boundary",
+        "type": "administrative",
+        "addresstype": "county",
+        "name": "Tambaram",
+        "address": {
+            "county": "Tambaram",
+            "state_district": "Chengalpattu",
+            "state": "Tamil Nadu",
+            "country": "India",
+            "country_code": "in",
+        },
+    },
+    {"lat": "12.92", "lon": "80.12", "category": "railway", "type": "station", "name": "Tambaram"},
+    {
+        "lat": "28.6517178",
+        "lon": "77.2219388",
+        "category": "place",
+        "type": "city",
+        "addresstype": "city",
+        "name": "Delhi",
+        "address": {"city": "Delhi", "state": "Delhi", "country": "India", "country_code": "in"},
+    },
+    {"lat": "bad", "lon": "1", "category": "place", "type": "village", "name": "Broken"},
+]
+
+NOMINATIM_REVERSE_PAYLOAD: dict[str, Any] = {
+    "lat": "12.9254",
+    "lon": "80.0991",
+    "category": "place",
+    "type": "suburb",
+    "addresstype": "suburb",
+    "name": "West Tambaram",
+    "address": {
+        "suburb": "West Tambaram",
+        "city": "Tambaram",
+        "county": "Tambaram",
+        "state_district": "Chengalpattu",
+        "state": "Tamil Nadu",
+        "country": "India",
+        "country_code": "in",
+    },
 }
 
 
@@ -205,21 +268,34 @@ def failing_llm() -> FakeLLM:
 
 
 class Upstream:
-    """httpx MockTransport handler imitating the Open-Meteo APIs."""
+    """httpx MockTransport handler imitating the Open-Meteo and Nominatim APIs."""
 
     def __init__(self) -> None:
         self.air_payload: Any = make_payload()
         self.geocode_payload: Any = GEOCODE_PAYLOAD
+        self.nominatim_search_payload: Any = NOMINATIM_SEARCH_PAYLOAD
+        self.nominatim_reverse_payload: Any = NOMINATIM_REVERSE_PAYLOAD
         self.air_status = 200
         self.geocode_status = 200
+        self.nominatim_status = 200
         self.requests: list[httpx.Request] = []
+        self.times: list[float] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.url.host == "air-quality-api.open-meteo.com":
+        self.times.append(time.monotonic())
+        host, path = request.url.host, request.url.path
+        if host == "air-quality-api.open-meteo.com":
             return httpx.Response(self.air_status, json=self.air_payload)
-        if request.url.host == "geocoding-api.open-meteo.com":
+        if host == "geocoding-api.open-meteo.com":
             return httpx.Response(self.geocode_status, json=self.geocode_payload)
+        if host == "nominatim.openstreetmap.org" and path in ("/search", "/reverse"):
+            payload = (
+                self.nominatim_search_payload
+                if path == "/search"
+                else self.nominatim_reverse_payload
+            )
+            return httpx.Response(self.nominatim_status, json=payload)
         return httpx.Response(404)
 
     def count(self, host: str) -> int:
@@ -249,7 +325,7 @@ def make_client(upstream: Upstream) -> Iterator[ClientFactory]:
         settings = Settings(_env_file=None, **options)  # type: ignore[call-arg]
         http = make_http_client(upstream)
         services = Services(
-            geocoder=GeocodingService(http, cache_ttl=60, timeout=5),
+            geocoder=GeocodingService(http, cache_ttl=60, timeout=5, nominatim_interval=0),
             planner=PlannerService(
                 AirQualityService(http, cache_ttl=60, timeout=5), llm, cache_ttl=60
             ),

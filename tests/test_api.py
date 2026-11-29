@@ -49,13 +49,17 @@ def test_serves_the_accessible_ui(client: TestClient) -> None:
 
 
 def test_openapi_published_but_no_docs_ui(client: TestClient) -> None:
-    assert client.get("/api/openapi.json").json()["info"]["title"].startswith("AirSathi")
+    assert client.get("/api/openapi.json").json()["info"]["title"].startswith("AirCompass")
     assert client.get("/docs").status_code == 404
 
 
 def test_geocode(client: TestClient) -> None:
     places = client.get("/api/geocode", params={"q": "Delhi"}).json()
-    assert places[0]["label"] == "Delhi, National Capital Territory of Delhi, India"
+    assert [(p["label"], p["kind"]) for p in places[:2]] == [
+        ("Chengalpattu district, Tamil Nadu, India", "district"),
+        ("Delhi, National Capital Territory of Delhi, India", "place"),
+    ]
+    assert places[0]["admin1"] == "Tamil Nadu"
     assert client.get("/api/geocode", params={"q": "D"}).status_code == 422
     assert client.get("/api/geocode", params={"q": "x" * 101}).status_code == 422
     assert client.get("/api/geocode", params={"q": "\x00\x00"}).json() == []
@@ -138,15 +142,35 @@ def test_assumptions(client: TestClient) -> None:
     assert all(a["source"] and a["unit"] and a["description"] for a in assumptions)
 
 
+def test_reverse(client: TestClient) -> None:
+    found = client.get("/api/reverse", params={"latitude": 12.92491, "longitude": 80.09912})
+    assert found.status_code == 200
+    assert found.json()["label"] == (
+        "West Tambaram, Tambaram, Chengalpattu district, Tamil Nadu, India"
+    )
+    assert (found.json()["latitude"], found.json()["longitude"]) == (12.925, 80.099)
+    for bad in (
+        {"latitude": 91, "longitude": 80},
+        {"latitude": "nan", "longitude": 80},
+        {"latitude": 12.9},
+        {"latitude": 12.9, "longitude": 80.1, "extra": "x"},
+    ):
+        assert client.get("/api/reverse", params=bad).status_code == 422, bad
+
+
 def test_upstream_failures_become_friendly_502s(client: TestClient, upstream: Upstream) -> None:
     upstream.air_status = 503
     upstream.geocode_status = 503
+    upstream.nominatim_status = 503
     air = client.get("/api/air", params=DELHI)
     assert air.status_code == 502
     assert air.json() == {
         "detail": "Live air-quality data is unavailable right now. Please try again."
     }
     assert client.get("/api/geocode", params={"q": "Pune"}).status_code == 502
+    reverse = client.get("/api/reverse", params={"latitude": 12.9, "longitude": 80.1})
+    assert reverse.status_code == 502
+    assert reverse.json() == {"detail": "Place search is unavailable right now. Please try again."}
     assert client.post("/api/plan", json={"location": DELHI}).status_code == 502
 
 
@@ -177,9 +201,9 @@ def test_oversized_bodies_are_rejected(make_client: ClientFactory) -> None:
 
 
 def test_untrusted_host_header_is_rejected(make_client: ClientFactory) -> None:
-    client = make_client(allowed_hosts="airsathi.example.com")
+    client = make_client(allowed_hosts="aircompass.example.com")
     assert client.get("/api/health").status_code == 400
-    ok = client.get("/api/health", headers={"host": "airsathi.example.com"})
+    ok = client.get("/api/health", headers={"host": "aircompass.example.com"})
     assert ok.status_code == 200
 
 

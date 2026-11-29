@@ -13,8 +13,8 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY app ./app
-RUN useradd --system --uid 10001 --no-create-home airsathi
-USER airsathi
+RUN useradd --system --uid 10001 --no-create-home aircompass
+USER aircompass
 
 # PORT is honoured for platforms such as Cloud Run. FORWARDED_ALLOW_IPS lists the proxies whose
 # X-Forwarded-For uvicorn trusts (set it to your load balancer, or "*" on a managed platform) so

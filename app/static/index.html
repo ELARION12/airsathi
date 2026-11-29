@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AirSathi · Urban air quality assistant</title>
-  <meta name="description" content="AirSathi helps families get through winter smog with personalised low-emission routines, indoor air hacks and sustainable swaps, and shows the measured impact of every choice.">
+  <title>AirCompass · Urban air quality assistant</title>
+  <meta name="description" content="AirCompass helps families get through winter smog with personalised low-emission routines, indoor air hacks and sustainable swaps, and shows the measured impact of every choice.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#0b2545">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
   <script type="module" src="/js/app.js"></script>
@@ -17,30 +17,52 @@
   <header class="site-header">
     <div class="wrap header-inner">
       <h1 class="brand">
-        <img src="/favicon.svg" alt="" width="40" height="40">
-        <span>AirSathi <span class="brand-sub">your family's smog-season companion</span></span>
+        <svg class="logo" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#0e7490"/><stop offset="1" stop-color="#0b2545"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-bg)"/>
+          <circle cx="32" cy="32" r="21" fill="none" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="2.5"/>
+          <path d="M32 8v5M32 51v5M8 32h5M51 32h5" stroke="#e0f2fe" stroke-width="2.5" stroke-linecap="round"/>
+          <g class="needle">
+            <path d="M32 14l6 18h-12z" fill="#ffffff"/>
+            <path d="M32 50l6-18h-12z" fill="#38bdf8"/>
+          </g>
+          <circle cx="32" cy="32" r="3.2" fill="#0b2545"/>
+        </svg>
+        <span>AirCompass <span class="brand-sub">Find your family's way through smog season</span></span>
       </h1>
-      <p class="tagline">Live air quality, a personalised low-emission plan, and the measured impact of every choice.</p>
+      <p class="tagline">Live air quality where you are, a personalised low-emission plan, and the measured impact of every choice.</p>
+      <ul class="pills" aria-label="What AirCompass does">
+        <li>Live AQI and 24-hour forecast</li>
+        <li>Plan for your household</li>
+        <li>Impact you can measure</li>
+        <li>11 Indian languages</li>
+      </ul>
     </div>
   </header>
 
   <main id="main" class="wrap" tabindex="-1">
-    <noscript><p class="notice">AirSathi needs JavaScript to fetch live air-quality data.</p></noscript>
+    <noscript><p class="notice">AirCompass needs JavaScript to fetch live air-quality data.</p></noscript>
 
     <!-- 1. Location -->
     <section id="location" class="card" aria-labelledby="location-title">
       <h2 id="location-title"><span class="step" aria-hidden="true">1</span> Where are you?</h2>
       <form id="search-form" role="search" novalidate>
-        <label for="place-input">City, town or neighbourhood</label>
+        <label for="place-input">State, district, sub-district, city, town or village</label>
+        <p id="place-hint" class="hint">Covers every Indian state and union territory, their districts and sub-districts (tehsil, taluk, mandal, block), down to towns, villages and neighbourhoods. Places worldwide work too.</p>
         <div class="row">
           <input id="place-input" name="q" type="search" minlength="2" maxlength="100" required
-                 autocomplete="off" placeholder="e.g. Delhi, Lahore, Kolkata" aria-describedby="location-status">
+                 autocomplete="off" placeholder="e.g. Chengalpattu, Haveli, Ladakh, Kolkata" aria-describedby="place-hint location-status">
           <button type="submit" class="btn primary">Search</button>
         </div>
       </form>
       <p class="or">or</p>
       <button type="button" id="geo-button" class="btn">
-        <span aria-hidden="true">📍</span> Use my current location
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="currentColor"/></svg>
+        <span>Use my current location</span>
       </button>
       <ul id="place-results" class="place-results" aria-label="Matching places" hidden></ul>
       <p id="location-status" class="status" role="status" aria-live="polite"></p>
@@ -51,7 +73,13 @@
       <h2 id="air-title" tabindex="-1"><span class="step" aria-hidden="true">2</span> <span>The air in <span id="air-place">your area</span></span></h2>
       <div class="air-grid">
         <div id="aqi-badge" class="aqi-badge">
-          <p class="aqi-number"><span id="aqi-value">-</span> <span class="unit">US AQI</span></p>
+          <div class="aqi-dial">
+            <svg class="aqi-ring" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+              <circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/>
+              <circle class="ring-fill" cx="60" cy="60" r="52" pathLength="100"/>
+            </svg>
+            <p class="aqi-number"><span id="aqi-value">-</span> <span class="unit">US AQI</span></p>
+          </div>
           <p id="aqi-label" class="aqi-label"></p>
         </div>
         <dl class="stats">
@@ -291,9 +319,9 @@
 
     <!-- 5. Ask -->
     <section id="ask" class="card" aria-labelledby="ask-title" hidden>
-      <h2 id="ask-title"><span class="step" aria-hidden="true">5</span> Ask AirSathi</h2>
+      <h2 id="ask-title"><span class="step" aria-hidden="true">5</span> Ask AirCompass</h2>
       <p class="hint">Ask about today's air in your area, such as school runs, festivals, cooking or travel.</p>
-      <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation with AirSathi"></div>
+      <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Conversation with AirCompass"></div>
       <div class="suggestions" role="group" aria-label="Suggested questions">
         <button type="button" class="chip-btn">Is it safe for my kids to play outside today?</button>
         <button type="button" class="chip-btn">How do I make my bedroom cleaner tonight?</button>
@@ -311,7 +339,7 @@
 
     <!-- Methodology -->
     <section id="method" class="card" aria-labelledby="method-title">
-      <h2 id="method-title">How AirSathi calculates impact</h2>
+      <h2 id="method-title">How AirCompass calculates impact</h2>
       <p>Your <strong>daily smog dose</strong> is the PM2.5 an adult in your home breathes in over a day: the concentration in each place you spend time (bedroom, home, commute, exercise) × how fast you breathe there × the hours spent. Indoor levels come from a standard mass-balance model of how outdoor smog leaks in and how purifiers, sealing and indoor sources change it. We convert the dose to <strong>cigarette equivalents</strong> (22 µg/m³ for a day ≈ 1 cigarette, Berkeley Earth) and commute changes to <strong>kg of CO₂ per week</strong>.</p>
       <p>The AI writes the advice in plain language. <strong>Every number comes from this model</strong>, never from the AI.</p>
       <details id="assumptions-details">
@@ -330,7 +358,8 @@
   <footer class="site-footer">
     <div class="wrap">
       <p>Air-quality data: <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0), based on Copernicus Atmosphere Monitoring Service forecasts.</p>
-      <p>AirSathi gives general guidance, not medical advice. In an emergency, call your local emergency number.</p>
+      <p>Place search: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL, via Nominatim) and <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0, via Open-Meteo).</p>
+      <p>AirCompass gives general guidance, not medical advice. In an emergency, call your local emergency number.</p>
       <p id="ai-status" class="ai-status"></p>
     </div>
   </footer>

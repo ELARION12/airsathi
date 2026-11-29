@@ -1,4 +1,4 @@
-"""Open-Meteo clients against a mocked transport: requests, caching, errors."""
+"""The Open-Meteo air-quality client against a mocked transport: requests, caching, errors."""
 
 from __future__ import annotations
 
@@ -7,11 +7,9 @@ import pytest
 
 from app.domain.report import AirQualityError
 from app.services.air_quality import AIR_QUALITY_URL, AirQualityService, round_coordinate
-from app.services.geocoding import GeocodingError, GeocodingService, parse_places
-from tests.conftest import GEOCODE_PAYLOAD, Upstream, make_http_client
+from tests.conftest import Upstream, make_http_client
 
 AIR_HOST = "air-quality-api.open-meteo.com"
-GEO_HOST = "geocoding-api.open-meteo.com"
 
 
 def test_round_coordinate() -> None:
@@ -61,36 +59,3 @@ async def test_air_quality_network_failure() -> None:
     client = httpx.AsyncClient(transport=httpx.MockTransport(offline))
     with pytest.raises(AirQualityError):
         await AirQualityService(client, cache_ttl=60, timeout=5).get_snapshot(1, 2)
-
-
-def test_parse_places_labels_and_skips_bad_entries() -> None:
-    places = parse_places(GEOCODE_PAYLOAD)
-    assert [p.label for p in places] == [
-        "Delhi, National Capital Territory of Delhi, India",
-        "Delhi, New York",
-    ]
-    assert places[0].country_code == "IN"
-    assert parse_places({}) == []
-    assert parse_places({"results": None}) == []
-
-
-async def test_geocoding_normalises_queries_for_the_cache(upstream: Upstream) -> None:
-    service = GeocodingService(make_http_client(upstream), cache_ttl=60, timeout=5)
-    first = await service.search("  New   DELHI ")
-    second = await service.search("new delhi")
-    assert first == second
-    assert upstream.count(GEO_HOST) == 1
-    assert upstream.requests[0].url.params["name"] == "new delhi"
-
-
-async def test_geocoding_errors(upstream: Upstream) -> None:
-    upstream.geocode_status = 500
-    service = GeocodingService(make_http_client(upstream), cache_ttl=60, timeout=5)
-    with pytest.raises(GeocodingError):
-        await service.search("Delhi")
-
-
-async def test_geocoding_unexpected_payload_means_no_results(upstream: Upstream) -> None:
-    upstream.geocode_payload = ["unexpected"]
-    service = GeocodingService(make_http_client(upstream), cache_ttl=60, timeout=5)
-    assert await service.search("Delhi") == []

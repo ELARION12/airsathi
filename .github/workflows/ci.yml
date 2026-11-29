@@ -57,13 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build image
-        run: docker build -t airsathi:ci .
+        run: docker build -t aircompass:ci .
       - name: Start and probe health
         run: |
-          docker run -d --name airsathi -p 8000:8000 airsathi:ci
+          docker run -d --name aircompass -p 8000:8000 aircompass:ci
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/api/health; then exit 0; fi
             sleep 1
           done
-          docker logs airsathi
+          docker logs aircompass
           exit 1

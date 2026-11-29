@@ -1,7 +1,7 @@
 [project]
-name = "airsathi"
+name = "aircompass"
 version = "1.0.0"
-description = "AirSathi - a GenAI assistant that helps families navigate winter smog and urban air pollution."
+description = "AirCompass - a GenAI assistant that helps families navigate winter smog and urban air pollution."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

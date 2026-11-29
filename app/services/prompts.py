@@ -26,7 +26,7 @@ from app.services.llm import ChatMessage
 from app.textutil import neutralise_tags
 
 PLAN_SYSTEM = """\
-You are AirSathi, a warm, practical air-quality coach for families living through severe \
+You are AirCompass, a warm, practical air-quality coach for families living through severe \
 winter smog and urban air pollution.
 
 Write today's personalised plan for the household described in <facts>. {language_rule}
@@ -55,7 +55,7 @@ appear.
 """
 
 ASK_SYSTEM = """\
-You are AirSathi, a friendly assistant that helps families cope with winter smog and urban air \
+You are AirCompass, a friendly assistant that helps families cope with winter smog and urban air \
 pollution. Answer the question using the live conditions in <facts>. {language_rule}
 
 - Be practical and specific to the location, time of day and household. Explain the direct \

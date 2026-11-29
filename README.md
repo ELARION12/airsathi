@@ -1,12 +1,12 @@
-# AirSathi: your family's smog-season companion
+# AirCompass: your family's smog-season companion
 
 [![CI](https://github.com/ELARION12/airsathi/actions/workflows/ci.yml/badge.svg)](https://github.com/ELARION12/airsathi/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 ![Coverage 99%](https://img.shields.io/badge/coverage-99%25-brightgreen)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**AirSathi** ("air companion") is a GenAI-powered assistant that helps families and communities
-get through severe winter smog. It reads **live air quality for your exact location**, learns
+**AirCompass** is a GenAI-powered assistant that helps families and communities find their way
+through severe winter smog. It reads **live air quality for your exact location**, learns
 **how your household lives**, and writes a **personalised low-emission daily routine, indoor air
 hacks and sustainable swaps**. Every recommendation carries a **computed measure of its direct
 impact**: how much smog it keeps out of your lungs, in cigarette equivalents, and how much CO₂
@@ -14,7 +14,7 @@ and traffic exhaust it keeps out of your city.
 
 > On a Delhi winter day with US AQI 229, a family of four (with a child, a grandparent and
 > asthma) who commute 12 km by petrol car breathes the equivalent of **≈5.8 cigarettes a day**.
-> Their AirSathi plan cuts that to **≈3.3 (−43%)** and saves **14.4 kg CO₂ and 120 vehicle-km a
+> Their AirCompass plan cuts that to **≈3.3 (−43%)** and saves **14.4 kg CO₂ and 120 vehicle-km a
 > week**. If 25 households on their street did the same, that adds up to **18.7 tonnes of CO₂
 > a year**.
 
@@ -45,7 +45,7 @@ impact of their choices."*
 **The persona.** A family in a smog-hit city in winter, such as Delhi in November: parents who
 commute, children who want to play outside, a grandparent, and often someone with asthma. They
 already know the AQI is bad. What they lack is a plan: what to change today, at what time,
-which change is worth the effort, and how much it actually helps. AirSathi is designed around
+which change is worth the effort, and how much it actually helps. AirCompass is designed around
 that family. It asks about their home and routine, decides which actions apply to them, and
 shows what each choice does for their lungs and for their city's air.
 
@@ -55,14 +55,14 @@ and the CPCB *Sameer* app.
 
 ## Problem statement → features
 
-| The challenge asks for… | AirSathi delivers |
+| The challenge asks for… | AirCompass delivers |
 |---|---|
 | A **GenAI-powered assistant** | Claude (`claude-opus-5-5`, structured outputs) or Gemini writes the plan and answers follow-up questions, grounded in live data. If no key is set, a deterministic planner takes over so the app always works. |
 | Help **navigating severe winter smog and urban air pollution** | Live US AQI and India's National AQI (CPCB), PM2.5/PM10/NO₂/O₃/SO₂/CO, a 24-hour forecast chart (plus a data table), the **cleanest hours** for going out or airing the home, and the **smoggiest hours** to stay in. |
 | **Low-emission daily routines** | A time-stamped, chronological routine: when to keep windows shut, when to mask up, when to exercise, when to ventilate, when to stay in, how to sleep in clean air. |
 | **Indoor air-quality hacks** | Bedroom HEPA purifier or a low-cost DIY box-fan filter, sealing gaps, wet cleaning, and removing indoor sources: smoking, incense or mosquito coils, solid-fuel cooking and heating. |
 | **Sustainable alternatives** | Commute switches (metro, cycling for short trips when the air allows), carpooling, trip chaining and no idling, clean cooking and heating, never burning leaves or rubbish. |
-| Tailored to their **location** | Place search or browser location. Times are in the local time zone. Indian users get NAQI and a community step that uses the CPCB *Sameer* app and their RWA. |
+| Tailored to their **location** | Place search that covers every Indian state and union territory, district and sub-district (tehsil, taluk, mandal, block) down to towns and villages, and understands common spellings and old names (*Madhurai*, *Bangalore*, *Gurgaon*). Or *Use my current location*, which waits for a precise fix and names the neighbourhood. Times are in the local time zone. Indian users get NAQI and a community step that uses the CPCB *Sameer* app and their RWA. |
 | Tailored to their **lifestyle** | Household make-up (children, seniors, asthma/COPD/heart disease, pregnancy), commute mode, distance and days, mask, exercise time, cooking fuel, heating, purifiers, smoking and incense. |
 | **Clearly explaining the direct impact of their choices** | Each action shows a badge such as *"−16% daily PM2.5 dose · ≈0.9 fewer cigarettes/day"* or *"−14.4 kg CO₂/week"*, plus a plain-words *"Why it matters"*. A before/after dose meter shows the effect of the whole plan, a table lists every action assessed, and the methodology lists every constant with its source. |
 | For **families and communities** | 11 Indian languages, read-aloud and print, a follow-up chat, and a *"Do it together"* slider that multiplies one household's savings across the neighbourhood. |
@@ -92,7 +92,7 @@ The logic runs in four steps:
 
 ### Decision rules
 
-| When the context shows… | AirSathi decides to… |
+| When the context shows… | AirCompass decides to… |
 |---|---|
 | Outdoor exercise, and even today's cleanest hours stay above US AQI 200 | Move the workout indoors today |
 | Outdoor exercise, and the cleanest window is at least 5% cleaner than the usual time | Move the workout to the cleanest window |
@@ -114,9 +114,9 @@ rules are unit-tested in `tests/test_impact.py` and `tests/test_rules_plan.py`.
 
 ```mermaid
 flowchart LR
-    UI["Browser UI<br/>(vanilla JS, no build step)"] -- "GET /api/geocode, /api/air" --> API["FastAPI<br/>+ security middleware"]
+    UI["Browser UI<br/>(vanilla JS, no build step)"] -- "GET /api/geocode, /api/reverse, /api/air" --> API["FastAPI<br/>+ security middleware"]
     UI -- "POST /api/plan, /api/ask" --> API
-    API --> GEO["Open-Meteo Geocoding"]
+    API --> GEO["Place search<br/>OpenStreetMap Nominatim (India)<br/>+ Open-Meteo geocoding (world)"]
     API --> AQ["Open-Meteo Air Quality<br/>(CAMS forecasts)"]
     API --> REPORT["Air report<br/>AQI · NAQI · clean/peak windows"]
     REPORT --> IMPACT["Impact engine<br/>exposure + CO₂ model"]
@@ -125,6 +125,29 @@ flowchart LR
     LLM -- "structured plan + impact_ref ids" --> PLANNER
     PLANNER -. "no key / error" .-> RULES["Deterministic rules plan"]
 ```
+
+**Finding the place.** India has 36 states and union territories, about 780 districts and
+thousands of sub-districts, and many districts are only a few years old. A single gazetteer
+misses some of them, so a search asks two free services at once and merges their answers:
+
+- **OpenStreetMap's Nominatim**, limited to India, knows every administrative level: states,
+  districts (including recent ones such as Balotra, 2023) and sub-districts, as well as cities,
+  villages and neighbourhoods. It also knows old names, so *Bangalore* finds Bengaluru.
+- **Open-Meteo's geocoder** (GeoNames data) covers towns worldwide, ranked by population.
+
+Results alternate between the two. A place listed by both appears once, but Pune city and Pune
+district are both kept. Each result is tagged *State / UT*, *District*, *Sub-district*, *City*,
+*Town*, *Village* or *Area*, and labelled with the areas it sits in, such as *"Haveli, Pune
+district, Maharashtra, India"*. If no result has the name as typed, the search tries once more
+with the plainer spelling that maps use, so *Madhurai* finds Madurai and *Tirupathi* finds
+Tirupati. Either service can fail without breaking search.
+
+**Use my current location** asks the device for a fresh, high-accuracy fix. It watches for up to
+four seconds after the first answer and keeps the most precise one, because browsers often answer
+first with a rough Wi-Fi or IP position. It stops early at 50 m or better. The point is rounded to
+about 100 m in the browser, and `/api/reverse` names the neighbourhood, sub-district, district and
+state. The app then says how precise the fix was (*"within about 30 m"*), and warns when the
+device could only place you within kilometres.
 
 A plan request flows through these steps:
 
@@ -146,7 +169,7 @@ A plan request flows through these steps:
 ## The impact model
 
 All constants live in [`app/domain/factors.py`](app/domain/factors.py). The app serves them at
-`GET /api/assumptions` and lists them in the UI under *"How AirSathi calculates impact"*.
+`GET /api/assumptions` and lists them in the UI under *"How AirCompass calculates impact"*.
 
 | Quantity | Model | Source |
 |---|---|---|
@@ -196,7 +219,7 @@ one is folded into the plan total.
   10–40 km grid, represent the air outside the family's home. They are model estimates, not
   readings from the nearest street sensor.
 - **The AQI shown.** The headline US AQI is Open-Meteo's own index when it is available.
-  Otherwise AirSathi computes it from the 24-hour mean PM2.5, using the EPA breakpoints in force
+  Otherwise AirCompass computes it from the 24-hour mean PM2.5, using the EPA breakpoints in force
   since May 2024. India's NAQI uses CPCB's breakpoints for 24-hour PM2.5 and PM10.
 - **A typical day.** Eight hours asleep in the bedroom, the commute (round trip, averaged over
   the week and capped at 6 hours), any exercise, and the rest of the day at home with the
@@ -251,7 +274,7 @@ out.
 | HTTP hardening | Strict **CSP** with no inline script or style, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, a locked-down `Permissions-Policy` (only geolocation, same-origin), COOP/CORP, **HSTS** in production, and `Cache-Control: no-store` on the API. |
 | Abuse limits | Per-client sliding-window **rate limits**: 60/min overall and 8/min for GenAI endpoints, with `Retry-After`. A **16 KB body cap** also applies to streamed bodies. `TrustedHost` validates the Host header. |
 | XSS | The UI builds the DOM with `textContent` and `createElement` only. A test fails the build if `innerHTML`, `eval` or similar appear. |
-| Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any upstream call. |
+| Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any air-quality call, and to about 100 m before *Use my current location* asks OpenStreetMap to name the area. |
 | Supply chain | Dependencies are pinned, and `pip-audit` checks them for known vulnerabilities on every CI run. The container runs as a non-root user without a server banner. |
 
 See [SECURITY.md](SECURITY.md) for reporting.
@@ -260,7 +283,8 @@ See [SECURITY.md](SECURITY.md) for reporting.
 
 - **Caching at every layer.**
   - Air data: 15 min per ~1 km cell.
-  - Geocoding: 24 h.
+  - Place search and reverse lookups: 24 h. Nominatim is called at most once a second, as its
+    usage policy asks. When it is busier than that, Open-Meteo answers alone.
   - Plans: 30 min, keyed by location cell, household, language and observation time.
 - **In-flight de-duplication.** N identical concurrent requests trigger exactly one upstream or
   LLM call. This is tested.
@@ -271,19 +295,22 @@ See [SECURITY.md](SECURITY.md) for reporting.
   `gemini-4-hydrogen`) at the lowest price. The deterministic engine never waits on the
   network.
 - **Small frontend.** The UI has no framework and no build step. Its JS, CSS and HTML total
-  about 20 KB gzipped, and responses are gzip-compressed.
+  about 25 KB gzipped, and responses are gzip-compressed.
 
 ### Testing
 
-- **217 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
+- **234 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
   network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
   fakes that record their calls. The real Claude and Gemini SDKs are also exercised offline,
   against a local port with nothing listening, to prove a provider outage falls back to rules.
-- **17 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
-  window labels, the community calculator, speech text and the choice of voice.
+- **27 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
+  window labels, the community calculator, speech text, the choice of voice, place labels, and
+  the location logic, which is driven by a fake device and hand-cranked timers.
 - **Coverage spans every layer.**
   - Domain: AQI breakpoints, NAQI, windows and the impact physics.
   - Services: caching and de-duplication, upstream errors, and the Claude and Gemini adapters.
+  - Place search: both services' formats, labels, merging, the spelling retry, one service
+    failing, and Nominatim's once-a-second limit.
   - Prompts and planner: prompt-injection containment, and the merging and fallbacks.
   - HTTP stack: validation, rate limits, body limits, host checks and headers.
   - UI: static accessibility and XSS checks.
@@ -309,8 +336,10 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
 - **Charts.** The forecast chart has an SVG `<title>` and `<desc>` that summarise it, plus a
   full data table.
 - **Contrast.** AQI badge text colour is computed to meet ≥ 4.5:1 contrast for every band.
-- **Display.** 44 px touch targets, light and dark themes, `prefers-reduced-motion`, and a print
-  stylesheet.
+- **Display.** 44 px touch targets, light and dark themes, and a print stylesheet. Every text
+  colour in both themes was checked at ≥ 4.5:1.
+- **Motion.** Small animations only: sections rise into view, the compass needle settles once,
+  and the AQI ring fills. They all switch off with `prefers-reduced-motion`.
 - **Language.** Plans in 11 languages with correct `lang` and `dir` (Urdu is right-to-left), and
   **read aloud** through the browser's speech synthesis, in a voice for the plan's language. If
   the browser has no such voice, the app says so instead of staying silent.
@@ -334,8 +363,8 @@ built-in rules engine, and the footer shows which mode is active.
 With Docker:
 
 ```bash
-docker build -t airsathi .
-docker run --rm -p 8000:8000 --env-file .env airsathi
+docker build -t aircompass .
+docker run --rm -p 8000:8000 --env-file .env aircompass
 ```
 
 ## Configuration
@@ -360,7 +389,8 @@ docker run --rm -p 8000:8000 --env-file .env airsathi
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/health` | Status, version and active GenAI provider |
-| `GET` | `/api/geocode?q=Delhi` | Place search |
+| `GET` | `/api/geocode?q=Chengalpattu` | Place search: states, districts, sub-districts, cities, towns, villages |
+| `GET` | `/api/reverse?latitude=12.925&longitude=80.099` | Names the area around a point (neighbourhood, sub-district, district, state) |
 | `GET` | `/api/air?latitude=28.65&longitude=77.23&name=Delhi&country_code=IN` | Air report: AQI, NAQI, pollutants, 24 h forecast, clean and peak windows |
 | `POST` | `/api/plan` | `{location, profile, language}` → plan, impact report, air report and disclaimer |
 | `POST` | `/api/ask` | `{location, question, profile?, language?, history?}` → answer |
@@ -385,7 +415,7 @@ app/
 │   └── rules_plan.py    #   deterministic plan and answers
 ├── services/            # I/O and orchestration
 │   ├── air_quality.py   #   Open-Meteo air quality (cached)
-│   ├── geocoding.py     #   Open-Meteo geocoding (cached)
+│   ├── geocoding.py     #   place search + reverse lookup (Nominatim + Open-Meteo, cached)
 │   ├── cache.py         #   TTL + LRU cache with in-flight de-duplication
 │   ├── llm.py           #   Claude / Gemini adapters, provider selection
 │   ├── prompts.py       #   grounded, injection-hardened prompts
@@ -404,12 +434,19 @@ tests/                   # pytest suite + tests/js (node:test)
   behind Redis to scale out.
 - **English fallback.** The rules-engine fallback is English-only, and the UI says so when the
   AI translation is unavailable.
+- **Device location.** Precision depends on the device. Phones with GPS place you within
+  metres; desktops use Wi-Fi or IP and can be kilometres off. The app reports the precision and
+  warns when it is rough, so people can search instead.
+- **Place-search capacity.** The public Nominatim server allows about one request a second. A
+  busy deployment should run its own Nominatim or use a commercial geocoder.
 - **Read-aloud voices.** Read aloud can only use the voices the browser has. In a live check,
   Chrome on a Linux desktop offered online English and Hindi voices only, so there it needs the
   internet and can't read the other nine languages.
 
 ## Credits and licence
 
-Air quality and geocoding data come from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) and
-are based on Copernicus Atmosphere Monitoring Service forecasts. The code is released under the
+Air quality data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) and is based on
+Copernicus Atmosphere Monitoring Service forecasts. Place names are © [OpenStreetMap
+contributors](https://www.openstreetmap.org/copyright) (ODbL), via Nominatim, and from
+[GeoNames](https://www.geonames.org/) (CC BY 4.0), via Open-Meteo. The code is released under the
 [MIT licence](LICENSE).

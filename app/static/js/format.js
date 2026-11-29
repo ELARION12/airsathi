@@ -155,11 +155,33 @@ export function readLanguage(value) {
 }
 
 /** Only the fields the API's Location model accepts. */
+const PLACE_KINDS = {
+  state: "State",
+  district: "District",
+  "sub-district": "Sub-district",
+  city: "City",
+  town: "Town",
+  village: "Village",
+  area: "Area",
+};
+
+/** A short tag for a search result: "District", "Sub-district", "State / UT"... or "". */
+export function placeKindName(place) {
+  if (place?.kind === "state" && place.country_code === "IN") return "State / UT";
+  return PLACE_KINDS[place?.kind] ?? "";
+}
+
+/** The name plus the next larger area, so "Haveli" becomes "Haveli, Pune district". */
+export function shortPlaceName(place) {
+  const parts = String(place?.label || place?.name || "").split(",").map((part) => part.trim()).filter(Boolean);
+  return parts.slice(0, 2).join(", ") || "Your location";
+}
+
 export function locationPayload(place) {
   const payload = {
     latitude: Number(place.latitude),
     longitude: Number(place.longitude),
-    name: String(place.name || "Your location").slice(0, 120),
+    name: shortPlaceName(place).slice(0, 120),
   };
   if (typeof place.country_code === "string" && /^[A-Z]{2}$/.test(place.country_code)) {
     payload.country_code = place.country_code;

@@ -158,9 +158,12 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
 
 
-class Location(StrictModel):
+class Point(StrictModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
+
+
+class Location(Point):
     name: PlaceName = "Your location"
     country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
 
@@ -216,12 +219,20 @@ class AskRequest(StrictModel):
 # --------------------------------------------------------------------------- outputs
 
 
+PlaceKind = Literal["state", "district", "sub-district", "city", "town", "village", "area", "place"]
+
+
 class Place(BaseModel):
     name: str
-    label: str
+    label: str = Field(description="The name with the areas it sits in, most local first")
     latitude: float
     longitude: float
-    admin1: str | None = None
+    kind: PlaceKind = "place"
+    admin1: str | None = Field(default=None, description="State or province")
+    admin2: str | None = Field(default=None, description="District")
+    admin3: str | None = Field(
+        default=None, description="Sub-district: tehsil, taluk, mandal or block"
+    )
     country: str | None = None
     country_code: str | None = None
 

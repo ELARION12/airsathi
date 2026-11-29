@@ -16,10 +16,12 @@ import {
   luminance,
   niceAxisMax,
   pickVoice,
+  placeKindName,
   plainText,
   planSpeech,
   readLanguage,
   readProfile,
+  shortPlaceName,
   speechLocale,
   summariseForecast,
   textColorFor,
@@ -138,6 +140,20 @@ describe("form handling", () => {
       longitude: 2,
       name: "Your location",
     });
+  });
+
+  it("names a search result by itself and the next larger area", () => {
+    const haveli = { latitude: 18.5, longitude: 73.9, name: "Haveli", label: "Haveli, Pune district, Maharashtra, India" };
+    assert.equal(locationPayload(haveli).name, "Haveli, Pune district");
+    assert.equal(shortPlaceName({ name: "Delhi" }), "Delhi");
+    assert.equal(shortPlaceName({}), "Your location");
+  });
+
+  it("tags each kind of place", () => {
+    assert.equal(placeKindName({ kind: "state", country_code: "IN" }), "State / UT");
+    assert.equal(placeKindName({ kind: "state", country_code: "US" }), "State");
+    assert.equal(placeKindName({ kind: "sub-district" }), "Sub-district");
+    assert.equal(placeKindName({ kind: "place" }), "");
   });
 });
 

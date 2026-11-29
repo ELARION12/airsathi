@@ -1,8 +1,8 @@
 {
-  "name": "airsathi-frontend",
+  "name": "aircompass-frontend",
   "private": true,
   "type": "module",
-  "description": "Dependency-free frontend for AirSathi; tests use the built-in node:test runner.",
+  "description": "Dependency-free frontend for AirCompass; tests use the built-in node:test runner.",
   "scripts": {
     "test": "node --test tests/js/*.test.mjs"
   },

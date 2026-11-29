@@ -1,4 +1,4 @@
-// AirSathi UI controller: wires the forms to the API and keeps state in this browser only.
+// AirCompass UI controller: wires the forms to the API and keeps state in this browser only.
 import { api } from "./api.js";
 import {
   RTL_LANGUAGES,
@@ -10,6 +10,7 @@ import {
   readProfile,
   speechLocale,
 } from "./format.js";
+import { ROUGH_METERS, accuracyText, bestPosition, locationErrorMessage, roundPoint } from "./geo.js";
 import {
   appendChat,
   renderAir,
@@ -19,13 +20,24 @@ import {
   setStatus,
 } from "./render.js";
 
-const STORAGE_KEY = "airsathi:v1";
+const STORAGE_KEY = "aircompass:v1";
+const OLD_STORAGE_KEY = "airsathi:v1"; // the app's earlier name: moved over once, then removed
 const MAX_HISTORY = 6;
 const $ = (id) => document.getElementById(id);
 
 const state = { place: null, plan: null, history: [], busy: false };
 
 // ------------------------------------------------------------------ persistence (local only)
+
+function migrateSaved() {
+  try {
+    const old = localStorage.getItem(OLD_STORAGE_KEY);
+    if (old !== null && localStorage.getItem(STORAGE_KEY) === null) localStorage.setItem(STORAGE_KEY, old);
+    localStorage.removeItem(OLD_STORAGE_KEY);
+  } catch {
+    // Storage can be disabled; nothing to move.
+  }
+}
 
 function loadSaved() {
   try {
@@ -94,7 +106,9 @@ async function searchPlaces(event) {
     const first = renderPlaces(places, selectPlace);
     setStatus(
       "location-status",
-      places.length ? `${places.length} place${places.length > 1 ? "s" : ""} found. Choose yours.` : "No places found. Try a nearby city.",
+      places.length
+        ? `${places.length} place${places.length > 1 ? "s" : ""} found. Choose yours.`
+        : "No places found. Check the spelling, or try the district or a nearby town.",
       places.length ? "info" : "error",
     );
     first?.focus();
@@ -103,40 +117,56 @@ async function searchPlaces(event) {
   }
 }
 
-function useMyLocation() {
-  if (!("geolocation" in navigator)) {
+async function useMyLocation() {
+  const geolocation = navigator.geolocation;
+  if (!geolocation) {
     setStatus("location-status", "Location isn't available in this browser. Please search instead.", "error");
     return;
   }
-  setStatus("location-status", "Finding your location…");
-  navigator.geolocation.getCurrentPosition(
-    (position) =>
-      selectPlace({
-        name: "Your location",
-        label: "Your location",
-        latitude: Number(position.coords.latitude.toFixed(2)), // ~1 km is plenty, and more private
-        longitude: Number(position.coords.longitude.toFixed(2)),
-      }),
-    () => setStatus("location-status", "We couldn't get your location. Please search for your city instead.", "error"),
-    { enableHighAccuracy: false, timeout: 10_000, maximumAge: 600_000 },
-  );
+  const button = $("geo-button");
+  setBusy(button, true);
+  setStatus("location-status", "Finding your location… this can take a few seconds.");
+  try {
+    const fix = await bestPosition(geolocation);
+    const point = roundPoint(fix);
+    setStatus("location-status", "Found you. Looking up the name of your area…");
+    let place;
+    try {
+      place = await api.reverse(point);
+    } catch {
+      place = { ...point, name: "Your location", label: "Your location" }; // air data still works
+    }
+    const within = accuracyText(fix.accuracy);
+    const note =
+      fix.accuracy > ROUGH_METERS
+        ? ` Your device could only place you ${within}, so this may not be your exact area. If it's wrong, search for it instead.`
+        : within && ` Your device placed you ${within}.`;
+    await selectPlace(place, { note });
+  } catch (error) {
+    setStatus("location-status", locationErrorMessage(error), "error");
+  } finally {
+    setBusy(button, false);
+  }
 }
 
-async function selectPlace(place, { focus = true } = {}) {
+async function selectPlace(place, { focus = true, note = "" } = {}) {
   state.place = locationPayload(place);
   state.history = [];
   $("chat-log").replaceChildren();
   $("place-results").hidden = true;
   setStatus("location-status", `Loading live air quality for ${state.place.name}…`);
+  $("air").setAttribute("aria-busy", "true");
   try {
     const report = await api.air(state.place);
     renderAir(report);
     save({ place: state.place });
     ["air", "household", "ask"].forEach(reveal);
-    setStatus("location-status", `Showing live air quality for ${state.place.name}.`, "ok");
+    setStatus("location-status", `Showing live air quality for ${state.place.name}.${note}`, "ok");
     if (focus) $("air-title").focus();
   } catch (error) {
     setStatus("location-status", error.message, "error");
+  } finally {
+    $("air").removeAttribute("aria-busy");
   }
 }
 
@@ -269,7 +299,7 @@ async function ask(event) {
   appendChat("user", question);
   textarea.value = "";
   setBusy(button, true);
-  setStatus("ask-status", "AirSathi is thinking…");
+  setStatus("ask-status", "AirCompass is thinking…");
   try {
     const response = await api.ask({
       location: state.place,
@@ -308,13 +338,14 @@ async function showAiStatus() {
     const names = { anthropic: "Claude (Anthropic)", gemini: "Gemini (Google)" };
     $("ai-status").textContent = health.llm_provider in names
       ? `AI assistant: ${names[health.llm_provider]}.`
-      : "AI assistant: offline. Plans come from AirSathi's built-in rules.";
+      : "AI assistant: offline. Plans come from AirCompass's built-in rules.";
   } catch {
     $("ai-status").textContent = "";
   }
 }
 
 function init() {
+  migrateSaved();
   const saved = loadSaved();
   fillForm($("profile-form"), saved.profile);
   if (saved.language) $("language").value = readLanguage(saved.language);

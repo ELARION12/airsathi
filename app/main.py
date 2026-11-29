@@ -35,6 +35,7 @@ from app.schemas import (
     Place,
     PlanRequest,
     PlanResponse,
+    Point,
 )
 from app.security import (
     BodySizeLimitMiddleware,
@@ -48,7 +49,7 @@ from app.services.llm import build_llm_client
 from app.services.planner import PlannerService
 from app.textutil import clean_text
 
-logger = logging.getLogger("airsathi")
+logger = logging.getLogger("aircompass")
 
 STATIC_DIR = Path(__file__).parent / "static"
 ASSUMPTION_LIST = [AssumptionOut(**asdict(a)) for a in ASSUMPTIONS]
@@ -81,7 +82,7 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
             yield
             return
         async with httpx.AsyncClient(
-            headers={"User-Agent": f"AirSathi/{__version__}"},
+            headers={"User-Agent": f"AirCompass/{__version__}"},
             timeout=settings.http_timeout_seconds,
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
         ) as client:
@@ -106,7 +107,7 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
                     await llm.aclose()
 
     app = FastAPI(
-        title="AirSathi - Urban Air Quality Assistant",
+        title="AirCompass - Urban Air Quality Assistant",
         version=__version__,
         description="GenAI-powered, impact-quantified guidance for families facing winter smog.",
         lifespan=lifespan,
@@ -166,11 +167,19 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     async def geocode(
         services: ServicesDep, q: Annotated[str, Query(min_length=2, max_length=100)]
     ) -> list[Place]:
-        """Search places by name (cities, neighbourhoods, towns)."""
+        """Search places by name: states, districts, sub-districts, cities, towns and villages."""
         query = clean_text(q, max_length=100)
         if len(query) < 2:
             return []
         return await services.geocoder.search(query)
+
+    @app.get("/api/reverse", tags=["air"])
+    async def reverse(services: ServicesDep, point: Annotated[Point, Query()]) -> Place:
+        """Name the neighbourhood, sub-district, district and state around a point.
+
+        Used by "Use my current location". The point is rounded to about 100 m first.
+        """
+        return await services.geocoder.reverse(point.latitude, point.longitude)
 
     @app.get("/api/air", tags=["air"])
     async def air(services: ServicesDep, location: Annotated[Location, Query()]) -> AirReport:
