@@ -379,8 +379,9 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
 - **Motion.** Small animations only: sections rise into view, the compass needle settles once,
   and the AQI ring fills. They all switch off with `prefers-reduced-motion`.
 - **Language.** The language picker sits beside the steps, so it can change on any step; a plan
-  on screen is rewritten in the new language. *Use my current location* in India sets it to the
-  language spoken in your state (Tamil in Tamil Nadu, Bengali in West Bengal, and so on). Plans come in 11 languages with correct `lang` and
+  on screen is rewritten in the new language. Choosing a place in India, by your current
+  location or by search, sets it to the language spoken in that state (Tamil in Tamil Nadu,
+  Bengali in West Bengal, and so on). Plans come in 11 languages with correct `lang` and
   `dir` (Urdu is right-to-left), and
   **read aloud in every one of them**. The app uses the browser's own voice when it has one for
   the plan's language. When it hasn't (desktop Chrome has no Tamil voice, for one), the server

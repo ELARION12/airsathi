@@ -147,13 +147,27 @@ async function searchPlaces(event) {
   setStatus("location-status", "Searching…");
   try {
     const places = await api.geocode(query);
-    const first = renderPlaces(places, selectPlace);
+    const first = renderPlaces(places, (place) => selectPlace(place, { note: useLocalLanguage(place) }));
     const summary = searchSummary(places, query);
     setStatus("location-status", summary.text, summary.tone);
     first?.focus();
   } catch (error) {
     setStatus("location-status", error.message, "error");
   }
+}
+
+/**
+ * Set the plan language to the one spoken where a place the user chose is (by location or by
+ * search), and return a note saying so. A place restored on reload leaves their choice alone.
+ */
+function useLocalLanguage(place) {
+  const local = languageForPlace(place);
+  if (!local || local === currentLanguage()) return "";
+  $("language").value = local;
+  save({ language: local });
+  const note = `Language set to ${languageName(local)}, spoken in ${place.admin1}. Change it from the Language menu.`;
+  setStatus("language-status", note);
+  return ` ${note}`;
 }
 
 async function useMyLocation() {
@@ -180,16 +194,7 @@ async function useMyLocation() {
       fix.accuracy > ROUGH_METERS
         ? ` Your device could only place you ${within}, so this may not be your exact area. If it's wrong, search for it instead.`
         : within && ` Your device placed you ${within}.`;
-    // Your own location sets the plan language to the one spoken there (searching doesn't).
-    const local = languageForPlace(place);
-    let languageNote = "";
-    if (local && local !== currentLanguage()) {
-      $("language").value = local;
-      save({ language: local });
-      languageNote = ` Language set to ${languageName(local)}, spoken in ${place.admin1}. Change it from the Language menu.`;
-      setStatus("language-status", languageNote.trim());
-    }
-    await selectPlace(place, { note: `${note || ""}${languageNote}` });
+    await selectPlace(place, { note: `${note || ""}${useLocalLanguage(place)}` });
   } catch (error) {
     setStatus("location-status", locationErrorMessage(error), "error");
   } finally {
