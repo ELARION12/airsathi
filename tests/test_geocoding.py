@@ -577,13 +577,15 @@ async def test_reverse_errors(upstream: Upstream) -> None:
 
 async def test_nominatim_calls_are_spaced_out(upstream: Upstream) -> None:
     upstream.geocode_status = 503  # only Nominatim requests are timed below
-    geo = service(upstream, nominatim_interval=0.1)
+    geo = service(upstream, nominatim_interval=0.25)
     await asyncio.gather(geo.search("Pune"), geo.search("Chennai"), geo.search("Delhi"))
     times = [
         t for r, t in zip(upstream.requests, upstream.times, strict=True) if r.url.host == NOMINATIM
     ]
     assert len(times) == 3
-    assert all(later - earlier >= 0.09 for earlier, later in itertools.pairwise(times))
+    # Times are taken when a request arrives, a little after its slot, and the first one has no
+    # wait to absorb delays (CI under coverage is slow), so allow 50 ms. Unspaced calls are ~0 s.
+    assert all(later - earlier >= 0.2 for earlier, later in itertools.pairwise(times))
 
 
 async def test_busy_nominatim_is_skipped_not_queued(upstream: Upstream) -> None:
