@@ -17,7 +17,7 @@ import httpx
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -36,6 +36,7 @@ from app.schemas import (
     PlanRequest,
     PlanResponse,
     Point,
+    SpeechRequest,
 )
 from app.security import (
     HIDE_QUERY_STRINGS,
@@ -48,6 +49,7 @@ from app.services.air_quality import AirQualityService
 from app.services.geocoding import GeocodingError, GeocodingService
 from app.services.llm import build_llm_client
 from app.services.planner import PlannerService
+from app.services.speech import SpeechError, SpeechService
 from app.textutil import clean_text
 
 logger = logging.getLogger("aircompass")
@@ -60,6 +62,7 @@ ASSUMPTION_LIST = [AssumptionOut(**asdict(a)) for a in ASSUMPTIONS]
 class Services:
     geocoder: GeocodingService
     planner: PlannerService
+    speech: SpeechService
 
 
 def get_services(request: Request) -> Services:
@@ -104,6 +107,7 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
                     timeout=settings.http_timeout_seconds,
                 ),
                 planner=PlannerService(air, llm, cache_ttl=settings.plan_cache_ttl_seconds),
+                speech=SpeechService(cache_ttl=settings.plan_cache_ttl_seconds),
             )
             try:
                 yield
@@ -162,6 +166,14 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
             content={"detail": "Place search is unavailable right now. Please try again."},
         )
 
+    @app.exception_handler(SpeechError)
+    async def speech_unavailable(_: Request, exc: SpeechError) -> JSONResponse:
+        logger.warning("Speech error: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "This server can't read the plan aloud right now."},
+        )
+
     @app.get("/api/health", tags=["meta"])
     async def health(services: ServicesDep) -> HealthResponse:
         return HealthResponse(
@@ -200,6 +212,17 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     async def ask(services: ServicesDep, body: AskRequest) -> AskResponse:
         """Free-form question answered with live local conditions as context."""
         return await services.planner.ask(body)
+
+    @app.post(
+        "/api/speech",
+        tags=["assistant"],
+        response_class=Response,
+        responses={200: {"content": {"audio/wav": {}}, "description": "The text read aloud."}},
+    )
+    async def speech(services: ServicesDep, body: SpeechRequest) -> Response:
+        """Read text aloud (WAV), for browsers with no voice for its language."""
+        audio = await services.speech.speak(body.text, body.language)
+        return Response(audio, media_type="audio/wav")
 
     @app.get("/api/assumptions", tags=["meta"])
     async def assumptions() -> list[AssumptionOut]:

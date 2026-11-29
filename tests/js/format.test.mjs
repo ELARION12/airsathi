@@ -18,6 +18,7 @@ import {
   pickVoice,
   placeKindName,
   searchSummary,
+  speechParts,
   plainText,
   planSpeech,
   readLanguage,
@@ -251,5 +252,26 @@ describe("messages and speech", () => {
     ];
     assert.equal(pickVoice(voices, "en-IN").name, "Android India");
     assert.equal(pickVoice(voices.slice(0, 2), "en-IN").name, "UK");
+  });
+});
+
+describe("speechParts", () => {
+  it("joins the plan's items into sentences, so the voice pauses between them", () => {
+    assert.deepEqual(speechParts("Bad air today\n7:00: Walk early. It is cleaner.\nUse a purifier"), [
+      "Bad air today. 7:00: Walk early. It is cleaner. Use a purifier.",
+    ]);
+    // Hindi's danda ends a sentence too.
+    assert.deepEqual(speechParts("मौसम खराब है। घर पर रहें"), ["मौसम खराब है। घर पर रहें."]);
+    assert.deepEqual(speechParts(""), []);
+  });
+
+  it("keeps every part within the limit, breaking between sentences, then at spaces", () => {
+    assert.deepEqual(speechParts("One two. Three four. Five six.", 12), ["One two.", "Three four.", "Five six."]);
+    assert.deepEqual(speechParts("abcdefghijkl", 5), ["abcde", "fghij", "kl."]);
+    const long = Array.from({ length: 300 }, (_, i) => `காற்று ${i}`).join(" ");
+    const parts = speechParts(long, 100);
+    assert.ok(parts.length > 1);
+    assert.ok(parts.every((part) => part.length <= 100));
+    assert.equal(parts.join(" "), `${long}.`);
   });
 });

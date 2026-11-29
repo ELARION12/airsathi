@@ -118,6 +118,7 @@ flowchart LR
     UI -- "POST /api/plan, /api/ask" --> API
     API --> GEO["Place search<br/>OpenStreetMap Nominatim + Photon (India)<br/>+ Open-Meteo geocoding (world)"]
     API --> AQ["Open-Meteo Air Quality<br/>(CAMS forecasts)"]
+    API --> TTS["Read aloud<br/>eSpeak NG (offline, 11 languages)"]
     API --> REPORT["Air report<br/>AQI · NAQI · clean/peak windows"]
     REPORT --> IMPACT["Impact engine<br/>exposure + CO₂ model"]
     IMPACT --> PLANNER["Planner"]
@@ -299,7 +300,7 @@ out.
 | Secrets | API keys come only from the environment or `.env` (git- and docker-ignored). They are held as `SecretStr` so they never reach logs or reprs, and never reach the browser. |
 | Input validation | Strict Pydantic models: unknown fields are rejected, numbers are bounded, NaN and ∞ are refused, and text is NFC-normalised with control, zero-width and bidi-override characters stripped. A 422 response states where and why but **never echoes the submitted values**. |
 | HTTP hardening | Strict **CSP** with no inline script or style, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, a locked-down `Permissions-Policy` (only geolocation, same-origin), COOP/CORP, **HSTS** in production, and `Cache-Control: no-store` on the API. |
-| Abuse limits | Per-client sliding-window **rate limits**: 60/min overall and 8/min for GenAI endpoints, with `Retry-After`. A **16 KB body cap** also applies to streamed bodies. `TrustedHost` validates the Host header. |
+| Abuse limits | Per-client sliding-window **rate limits**: 60/min overall and 8/min for GenAI endpoints, with `Retry-After`. A **16 KB body cap** also applies to streamed bodies. `TrustedHost` validates the Host header. Read-aloud runs of eSpeak NG are capped at 1,500 characters, 20 s and two at once, and cached; the text goes in on stdin, never as an argument, with markup off. |
 | XSS | The UI builds the DOM with `textContent` and `createElement` only. A test fails the build if `innerHTML`, `eval` or similar appear. |
 | Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any air-quality call, and to about 100 m before *Use my current location* asks OpenStreetMap to name the area. **Logs never hold searches or coordinates**: access-log lines lose their query string, and upstream request URLs are not logged. With a GenAI key set, a plan or question sends the provider the place name (never coordinates), the air data and the household's make-up, such as a child with asthma. Gemini's free tier lets Google use requests to improve its products, so real households should use a paid key or rules only (`LLM_PROVIDER=none`). |
 | Supply chain | Dependencies are pinned, and `pip-audit` checks them for known vulnerabilities on every CI run. The container runs as a non-root user without a server banner. |
@@ -328,13 +329,13 @@ See [SECURITY.md](SECURITY.md) for reporting.
 
 ### Testing
 
-- **259 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
+- **273 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
   network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
   fakes that record their calls. The real Claude and Gemini SDKs are also exercised offline,
   against a local port with nothing listening, to prove a provider outage falls back to rules.
-- **28 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
+- **30 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
   window labels, the community calculator, speech text, the choice of voice, place labels, the
-  search message, and the location logic, which is driven by a fake device and hand-cranked
+  search message, splitting a plan for the server's voice, and the location logic, which is driven by a fake device and hand-cranked
   timers.
 - **Coverage spans every layer.**
   - Domain: AQI breakpoints, NAQI, windows and the impact physics.
@@ -372,8 +373,11 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
 - **Motion.** Small animations only: sections rise into view, the compass needle settles once,
   and the AQI ring fills. They all switch off with `prefers-reduced-motion`.
 - **Language.** Plans in 11 languages with correct `lang` and `dir` (Urdu is right-to-left), and
-  **read aloud** through the browser's speech synthesis, in a voice for the plan's language. If
-  the browser has no such voice, the app says so instead of staying silent.
+  **read aloud in every one of them**. The app uses the browser's own voice when it has one for
+  the plan's language. When it hasn't (desktop Chrome has no Tamil voice, for one), the server
+  reads the plan with [eSpeak NG](https://github.com/espeak-ng/espeak-ng), a free speech engine
+  that runs offline, so the text goes to no other service. The page sends the plan in parts of
+  up to 1,500 characters and fetches the next part while one plays.
 
 ## Run it
 
@@ -425,6 +429,7 @@ docker run --rm -p 8000:8000 --env-file .env aircompass
 | `GET` | `/api/air?latitude=28.65&longitude=77.23&name=Delhi&country_code=IN` | Air report: AQI, NAQI, pollutants, 24 h forecast, clean and peak windows |
 | `POST` | `/api/plan` | `{location, profile, language}` → plan, impact report, air report and disclaimer |
 | `POST` | `/api/ask` | `{location, question, profile?, language?, history?}` → answer |
+| `POST` | `/api/speech` | `{text, language}` → the text read aloud (WAV), for browsers with no voice for that language |
 | `GET` | `/api/assumptions` | Every model constant, its unit and its source |
 | `GET` | `/api/openapi.json` | OpenAPI 3 schema |
 
@@ -450,6 +455,7 @@ app/
 │   ├── cache.py         #   TTL + LRU cache with in-flight de-duplication
 │   ├── llm.py           #   Claude / Gemini adapters, provider selection
 │   ├── prompts.py       #   grounded, injection-hardened prompts
+│   ├── speech.py        #   read-aloud audio from eSpeak NG (sandboxed, cached)
 │   └── planner.py       #   data → impact → AI or rules plan
 └── static/              # accessible single-page UI (no build step)
 tests/                   # pytest suite + tests/js (node:test)
@@ -475,9 +481,10 @@ tests/                   # pytest suite + tests/js (node:test)
   *Chengalpet*, an everyday name for Chengalpattu, is in none of them, so it suggests Chintalpet
   in Telangana instead (the page says nothing is spelled exactly that). Searching *Chengalpattu*
   works. Adding `alt_name=Chengalpet` to Chengalpattu in OpenStreetMap would fix it for everyone.
-- **Read-aloud voices.** Read aloud can only use the voices the browser has. In a live check,
-  Chrome on a Linux desktop offered online English and Hindi voices only, so there it needs the
-  internet and can't read the other nine languages.
+- **Read-aloud voices.** Browsers often lack Indian voices: in a live check, Chrome on a Linux
+  desktop had only English and Hindi. The server's eSpeak NG voice covers all 11 languages, but
+  it sounds robotic, and a server without eSpeak NG installed (the Docker image has it) can only
+  use the browser's voices.
 
 ## Credits and licence
 
@@ -485,5 +492,6 @@ Air quality data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) an
 Copernicus Atmosphere Monitoring Service forecasts. Place names are © [OpenStreetMap
 contributors](https://www.openstreetmap.org/copyright) (ODbL), via Nominatim and komoot's
 [Photon](https://photon.komoot.io/), and from
-[GeoNames](https://www.geonames.org/) (CC BY 4.0), via Open-Meteo. The code is released under the
-[MIT licence](LICENSE).
+[GeoNames](https://www.geonames.org/) (CC BY 4.0), via Open-Meteo. Speech comes from [eSpeak
+NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0), run as a separate program. The code is
+released under the [MIT licence](LICENSE).

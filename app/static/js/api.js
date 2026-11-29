@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = "GET", body, timeout = DEFAULT_TIMEOUT_MS } = {}) {
+async function request(path, { method = "GET", body, timeout = DEFAULT_TIMEOUT_MS, as = "json" } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
@@ -25,6 +25,7 @@ async function request(path, { method = "GET", body, timeout = DEFAULT_TIMEOUT_M
       signal: controller.signal,
       credentials: "same-origin",
     });
+    if (as === "blob" && response.ok) return await response.blob();
     const data = await response.json().catch(() => null);
     if (!response.ok) throw new ApiError(errorMessage(response.status, data), response.status);
     return data;
@@ -47,4 +48,6 @@ export const api = {
   plan: (payload) => request("/api/plan", { method: "POST", body: payload, timeout: GENAI_TIMEOUT_MS }),
   ask: (payload) => request("/api/ask", { method: "POST", body: payload, timeout: GENAI_TIMEOUT_MS }),
   assumptions: () => request("/api/assumptions"),
+  /** WAV audio of `text`, read by the server's voice, as a Blob. */
+  speech: (payload) => request("/api/speech", { method: "POST", body: payload, as: "blob" }),
 };

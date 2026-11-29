@@ -217,6 +217,25 @@ class AskRequest(StrictModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=6)
 
 
+def _clean_speech(value: str) -> str:
+    cleaned = clean_text(value, max_length=SPEECH_MAX_CHARS, allow_newlines=True)
+    if not cleaned:
+        raise ValueError("Text must contain visible characters.")
+    return cleaned
+
+
+SPEECH_MAX_CHARS = 1500  # the page sends a long plan in parts of at most this size
+
+
+class SpeechRequest(StrictModel):
+    """Text to read aloud, for browsers with no voice for its language."""
+
+    text: Annotated[
+        str, Field(min_length=1, max_length=SPEECH_MAX_CHARS), AfterValidator(_clean_speech)
+    ]
+    language: Language = Language.EN
+
+
 # --------------------------------------------------------------------------- outputs
 
 

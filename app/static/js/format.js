@@ -237,6 +237,41 @@ export function errorMessage(status, data) {
   return `Something went wrong (HTTP ${status}).`;
 }
 
+export const SPEECH_MAX_CHARS = 1500; // the most /api/speech accepts in one request
+const SENTENCE_END = /[.!?।॥؟۔]$/u;
+
+/**
+ * The plan's speech text in parts of at most `max` characters, for the server's voice. Parts
+ * break between items and sentences (a very long sentence at a space), and every item ends
+ * with a full stop so the voice pauses between them.
+ */
+export function speechParts(text, max = SPEECH_MAX_CHARS) {
+  const pieces = String(text ?? "")
+    .split(/\n+|(?<=[.!?।॥؟۔])\s+/u)
+    .map((piece) => piece.trim())
+    .filter(Boolean)
+    .map((piece) => (SENTENCE_END.test(piece) ? piece : `${piece}.`));
+  const parts = [];
+  let current = "";
+  const flush = () => {
+    if (current) parts.push(current);
+    current = "";
+  };
+  for (let piece of pieces) {
+    while (piece.length > max) {
+      const space = piece.lastIndexOf(" ", max);
+      const cut = space > 0 ? space : max;
+      flush();
+      parts.push(piece.slice(0, cut).trim());
+      piece = piece.slice(cut).trim();
+    }
+    if (current && current.length + 1 + piece.length > max) flush();
+    current = current ? `${current} ${piece}` : piece;
+  }
+  flush();
+  return parts;
+}
+
 /** Strip light markdown an LLM may add, keeping line breaks. */
 export function plainText(text) {
   return String(text ?? "")

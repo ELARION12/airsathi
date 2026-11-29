@@ -9,6 +9,7 @@ import {
   readLanguage,
   readProfile,
   searchSummary,
+  speechParts,
   speechLocale,
 } from "./format.js";
 import { ROUGH_METERS, accuracyText, bestPosition, locationErrorMessage, roundPoint } from "./geo.js";
@@ -210,40 +211,99 @@ function updateCommunity() {
 // ------------------------------------------------------------------ read aloud & print
 
 let speechRun = 0; // changes on every start and stop, so events from an older reading are ignored
+let serverClip = null; // the clip playing when the server's voice reads
 
 function stopSpeaking() {
   speechRun += 1;
   window.speechSynthesis?.cancel();
+  serverClip?.pause();
+  serverClip = null;
   const button = $("speak-button");
   button.setAttribute("aria-pressed", "false");
   button.querySelector(".label").textContent = "Read aloud";
 }
 
-function noVoiceMessage(language) {
+function showSpeaking() {
+  const button = $("speak-button");
+  button.setAttribute("aria-pressed", "true");
+  button.querySelector(".label").textContent = "Stop reading";
+}
+
+function languageName(language) {
   const option = [...$("language").options].find((item) => item.value === language);
-  const name = option?.textContent.match(/\(([^)]+)\)/)?.[1] ?? option?.textContent ?? language;
-  return (
-    `This browser has no ${name.trim()} voice, so it can't read the plan aloud. ` +
-    "Try another browser or a phone, or make the plan in English."
+  return (option?.textContent.match(/\(([^)]+)\)/)?.[1] ?? option?.textContent ?? language).trim();
+}
+
+/** Play one clip; settles when it ends, is stopped, or fails. */
+async function playClip(blob) {
+  const url = URL.createObjectURL(blob);
+  const clip = new Audio(url);
+  serverClip = clip;
+  try {
+    await new Promise((resolve, reject) => {
+      clip.addEventListener("pause", resolve, { once: true }); // fires when it ends, too
+      clip.addEventListener("error", () => reject(new Error("The browser couldn't play the audio.")), {
+        once: true,
+      });
+      clip.play().catch(reject);
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Read the plan with the server's voice (eSpeak NG), for browsers with none for its language.
+ * The plan goes in parts; the next part is fetched while one plays.
+ */
+async function speakOnServer(language) {
+  stopSpeaking();
+  const run = speechRun;
+  showSpeaking();
+  setStatus(
+    "plan-status",
+    `This browser has no ${languageName(language)} voice, so AirCompass's own voice is reading. It sounds robotic.`,
   );
+  const parts = speechParts(planSpeech(state.plan));
+  if (!parts.length) {
+    stopSpeaking();
+    return;
+  }
+  try {
+    let next = api.speech({ text: parts[0], language });
+    for (let index = 0; index < parts.length; index += 1) {
+      const clip = await next;
+      if (run !== speechRun) return;
+      next = index + 1 < parts.length ? api.speech({ text: parts[index + 1], language }) : null;
+      next?.catch(() => {}); // a failure is reported when that part's turn comes
+      await playClip(clip);
+      if (run !== speechRun) return;
+    }
+    stopSpeaking();
+  } catch (error) {
+    if (run !== speechRun) return;
+    stopSpeaking();
+    setStatus("plan-status", `Read-aloud stopped: ${error.message}`, "error");
+  }
 }
 
 function toggleSpeech() {
-  if (!("speechSynthesis" in window) || !state.plan) {
-    setStatus("plan-status", "Read-aloud isn't supported in this browser.", "error");
-    return;
-  }
+  if (!state.plan) return;
   if ($("speak-button").getAttribute("aria-pressed") === "true") {
     stopSpeaking();
     return;
   }
   const { language } = state.plan;
+  if (!("speechSynthesis" in window)) {
+    speakOnServer(language);
+    return;
+  }
   const locale = speechLocale(language);
   // An empty list means the browser hasn't loaded its voices yet: let it choose one itself.
   const voices = window.speechSynthesis.getVoices();
   const voice = pickVoice(voices, locale);
   if (voices.length && !voice) {
-    setStatus("plan-status", noVoiceMessage(language), "error");
+    speakOnServer(language);
     return;
   }
   stopSpeaking();
@@ -257,9 +317,12 @@ function toggleSpeech() {
   };
   utterance.onend = () => {
     if (run !== speechRun) return;
-    stopSpeaking();
     // Chrome ends at once, without starting or reporting an error, when no voice fits.
-    if (!started) setStatus("plan-status", noVoiceMessage(language), "error");
+    if (!started) {
+      speakOnServer(language);
+      return;
+    }
+    stopSpeaking();
   };
   utterance.onerror = (event) => {
     if (run !== speechRun) return;
@@ -273,9 +336,7 @@ function toggleSpeech() {
     }
   };
   window.speechSynthesis.speak(utterance);
-  const button = $("speak-button");
-  button.setAttribute("aria-pressed", "true");
-  button.querySelector(".label").textContent = "Stop reading";
+  showSpeaking();
 }
 
 // ------------------------------------------------------------------ ask

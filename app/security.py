@@ -29,6 +29,7 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "script-src 'self'",
         "style-src 'self'",
         "img-src 'self' data:",
+        "media-src 'self' blob:",  # read-aloud audio, fetched from /api/speech
         "font-src 'self'",
         "connect-src 'self'",
         "object-src 'none'",

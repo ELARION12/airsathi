@@ -5,8 +5,10 @@ No test touches the network or a real GenAI provider.
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -30,6 +32,7 @@ from app.services.air_quality import AirQualityService, parse_air_quality
 from app.services.geocoding import GeocodingService
 from app.services.llm import ChatMessage, LLMError
 from app.services.planner import PlannerService
+from app.services.speech import SpeechService
 
 # A Delhi-like winter day: smog trapped overnight, clearing in the early afternoon.
 PM25_BY_HOUR = (
@@ -414,8 +417,37 @@ def make_http_client(upstream: Upstream) -> httpx.AsyncClient:
 ClientFactory = Callable[..., TestClient]
 
 
+FAKE_ESPEAK = """\
+import struct, sys, time
+from pathlib import Path
+
+text = sys.stdin.buffer.read()
+Path(__file__).with_suffix(".args").write_text(" ".join(sys.argv[1:]))
+if b"FAIL" in text:
+    sys.exit(3)
+if b"SLOW" in text:
+    time.sleep(5)
+if b"JUNK" in text:
+    sys.stdout.buffer.write(b"not a wav file")
+    sys.exit(0)
+# Like eSpeak NG writing to a pipe: a WAV header whose sizes are left open, then the samples.
+fmt = struct.pack("<HHIIHH", 1, 1, 22050, 44100, 2, 16)
+header = b"RIFF" + b"\\xff" * 4 + b"WAVEfmt " + struct.pack("<I", 16) + fmt
+sys.stdout.buffer.write(header + b"data" + b"\\xff" * 4 + bytes(2 * len(text)))
+"""
+
+
+@pytest.fixture(scope="session")
+def fake_espeak(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """An executable standing in for eSpeak NG; it records its arguments next to itself."""
+    program = tmp_path_factory.mktemp("espeak") / "espeak-ng"
+    program.write_text(f"#!{sys.executable}\n{FAKE_ESPEAK}")
+    program.chmod(0o755)
+    return program
+
+
 @pytest.fixture
-def make_client(upstream: Upstream) -> Iterator[ClientFactory]:
+def make_client(upstream: Upstream, fake_espeak: Path) -> Iterator[ClientFactory]:
     """Build a TestClient for the full app (middleware included) on mocked upstreams."""
     clients: list[TestClient] = []
 
@@ -429,6 +461,7 @@ def make_client(upstream: Upstream) -> Iterator[ClientFactory]:
             planner=PlannerService(
                 AirQualityService(http, cache_ttl=60, timeout=5), llm, cache_ttl=60
             ),
+            speech=SpeechService(cache_ttl=60, command=str(fake_espeak)),
         )
         client = TestClient(create_app(settings, services=services))
         client.__enter__()
