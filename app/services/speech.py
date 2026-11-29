@@ -30,10 +30,13 @@ from app.services.cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
-GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
-GEMINI_TTS_URL = (
-    f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
+# Each model has its own free quota, so when one is spent the next reads instead.
+GEMINI_TTS_MODELS = (
+    "gemini-3.8-flash-tts",
+    "gemini-3.1-flash-tts-preview",
+    "gemini-2.5-flash-preview-tts",
 )
+GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
 GEMINI_VOICE = "Kore"  # a clear, even voice; the model picks up the language from the text
 GEMINI_TIMEOUT_SECONDS = 60.0
 GEMINI_SAMPLE_RATE = 24_000  # Gemini's raw speech: 16-bit mono PCM at this rate
@@ -120,14 +123,18 @@ class SpeechService:
 
     async def _synthesise(self, text: str, language: Language) -> bytes:
         if self._gemini is not None:
-            try:
-                return await self._gemini_speech(*self._gemini, text)
-            except (httpx.HTTPError, SpeechError, LookupError, TypeError, ValueError) as error:
-                # A spent quota or a slow answer shouldn't silence the plan: eSpeak NG reads it.
-                logger.warning("Gemini speech failed, using eSpeak NG: %s", type(error).__name__)
+            for model in GEMINI_TTS_MODELS:
+                try:
+                    return await self._gemini_speech(*self._gemini, model, text)
+                except (httpx.HTTPError, SpeechError, LookupError, TypeError, ValueError) as error:
+                    # A spent quota or a slow answer shouldn't silence the plan: the next model,
+                    # and in the end eSpeak NG, reads it.
+                    logger.warning("Gemini speech (%s) failed: %s", model, type(error).__name__)
         return await self._espeak(text, language)
 
-    async def _gemini_speech(self, client: httpx.AsyncClient, key: str, text: str) -> bytes:
+    async def _gemini_speech(
+        self, client: httpx.AsyncClient, key: str, model: str, text: str
+    ) -> bytes:
         body = {
             "contents": [{"parts": [{"text": text}]}],
             "generationConfig": {
@@ -138,7 +145,7 @@ class SpeechService:
             },
         }
         response = await client.post(
-            GEMINI_TTS_URL,
+            GEMINI_TTS_URL.format(model),
             json=body,
             headers={"x-goog-api-key": key},  # in a header, so it never appears in a URL or log
             timeout=GEMINI_TIMEOUT_SECONDS,
