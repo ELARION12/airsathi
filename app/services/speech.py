@@ -22,6 +22,7 @@ import re
 import shutil
 import struct
 from asyncio.subprocess import DEVNULL, PIPE
+from typing import NamedTuple
 
 import httpx
 
@@ -59,6 +60,11 @@ WORDS_PER_MINUTE = 150  # a little slower than eSpeak's default, which is easier
 MAX_AT_ONCE = 2  # each run keeps a CPU core busy for a moment
 TIMEOUT_SECONDS = 20.0
 CACHED_CLIPS = 8  # audio takes about 2.6 MB per minute of speech
+
+
+class Clip(NamedTuple):
+    audio: bytes
+    lasting: bool  # False for eSpeak NG standing in for Gemini: worth asking Gemini again
 
 
 class SpeechError(Exception):
@@ -106,7 +112,7 @@ class SpeechService:
         self._timeout = timeout
         self._gemini = (client, gemini_key) if client is not None and gemini_key else None
         self._slots = asyncio.Semaphore(MAX_AT_ONCE)
-        self._cache: TTLCache[tuple[Language, str], bytes] = TTLCache(
+        self._cache: TTLCache[tuple[Language, str], Clip] = TTLCache(
             cache_ttl, max_entries=CACHED_CLIPS
         )
 
@@ -117,20 +123,25 @@ class SpeechService:
     async def speak(self, text: str, language: Language) -> bytes:
         """WAV audio of ``text`` read in ``language``."""
         digest = hashlib.sha256(text.encode()).hexdigest()
-        return await self._cache.get_or_load(
-            (language, digest), lambda: self._synthesise(text, language)
+        clip = await self._cache.get_or_load(
+            (language, digest),
+            lambda: self._synthesise(text, language),
+            cache_if=lambda clip: clip.lasting,
         )
+        return clip.audio
 
-    async def _synthesise(self, text: str, language: Language) -> bytes:
+    async def _synthesise(self, text: str, language: Language) -> Clip:
         if self._gemini is not None:
             for model in GEMINI_TTS_MODELS:
                 try:
-                    return await self._gemini_speech(*self._gemini, model, text)
+                    return Clip(await self._gemini_speech(*self._gemini, model, text), lasting=True)
                 except (httpx.HTTPError, SpeechError, LookupError, TypeError, ValueError) as error:
                     # A spent quota or a slow answer shouldn't silence the plan: the next model,
                     # and in the end eSpeak NG, reads it.
                     logger.warning("Gemini speech (%s) failed: %s", model, type(error).__name__)
-        return await self._espeak(text, language)
+            # Quotas refill, so this stand-in isn't cached: the next request asks Gemini again.
+            return Clip(await self._espeak(text, language), lasting=False)
+        return Clip(await self._espeak(text, language), lasting=True)
 
     async def _gemini_speech(
         self, client: httpx.AsyncClient, key: str, model: str, text: str

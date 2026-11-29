@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from app.schemas import SPEECH_MAX_CHARS, Language
 from app.services.speech import (
     ESPEAK_VOICES,
+    GEMINI_TTS_MODELS,
     SpeechError,
     SpeechService,
     fix_wav_sizes,
@@ -144,3 +145,9 @@ async def test_gemini_reads_first_and_espeak_is_the_backup(fake_espeak: Path) ->
         for text in ("QUOTA", "EMPTY"):
             backup = await speech.speak(text, Language.EN)
             assert sizes(backup)[1] == 2 * len(text)
+        # Gemini's audio is cached; eSpeak NG's stand-in isn't, so Gemini is asked again.
+        asked = len(sent)
+        assert await speech.speak(TAMIL, Language.TA) == audio
+        assert len(sent) == asked
+        await speech.speak("QUOTA", Language.EN)
+        assert len(sent) == asked + len(GEMINI_TTS_MODELS)
