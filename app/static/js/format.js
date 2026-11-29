@@ -216,6 +216,24 @@ export function speechLocale(language) {
   return SPEECH_LOCALES[language] ?? "en-IN";
 }
 
+/**
+ * The best installed voice for a locale such as "hi-IN": an exact match, else another voice for
+ * the same language (the browser's default first), else null when the browser has none for it.
+ * Chrome on a desktop, for example, has an English and a Hindi voice but no Tamil one.
+ */
+export function pickVoice(voices, locale) {
+  const langOf = (voice) => String(voice?.lang ?? "").replace("_", "-").toLowerCase();
+  const wanted = String(locale).toLowerCase();
+  const base = wanted.split("-")[0];
+  const sameLanguage = (voices ?? []).filter((voice) => langOf(voice).split("-")[0] === base);
+  return (
+    sameLanguage.find((voice) => langOf(voice) === wanted) ??
+    sameLanguage.find((voice) => voice.default) ??
+    sameLanguage[0] ??
+    null
+  );
+}
+
 /** A natural script for reading the plan aloud. */
 export function planSpeech(plan) {
   const parts = [plan.headline, plan.risk_note];

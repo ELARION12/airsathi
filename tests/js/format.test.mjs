@@ -15,6 +15,7 @@ import {
   locationPayload,
   luminance,
   niceAxisMax,
+  pickVoice,
   plainText,
   planSpeech,
   readLanguage,
@@ -191,5 +192,31 @@ describe("messages and speech", () => {
       speech,
       "Smoggy day. \nKids stay in. \n7 AM: Shut windows. Keep smog out. \nRun purifier. Bedroom. \nTalk to your RWA.",
     );
+  });
+
+  // The voices Chrome on a Linux desktop offered in a live check: English and Hindi, no Tamil.
+  const chromeVoices = [
+    { name: "Google US English", lang: "en-US" },
+    { name: "Google UK English Female", lang: "en-GB" },
+    { name: "Google हिन्दी", lang: "hi-IN" },
+    { name: "Google Deutsch", lang: "de-DE", default: true },
+  ];
+
+  it("picks a voice that speaks the plan's language", () => {
+    assert.equal(pickVoice(chromeVoices, "hi-IN").name, "Google हिन्दी");
+    assert.equal(pickVoice(chromeVoices, "en-IN").name, "Google US English");
+    assert.equal(pickVoice(chromeVoices, "ta-IN"), null);
+    assert.equal(pickVoice([], "en-IN"), null);
+    assert.equal(pickVoice(undefined, "en-IN"), null);
+  });
+
+  it("prefers an exact locale, then the browser's default for that language", () => {
+    const voices = [
+      { name: "US", lang: "en-US" },
+      { name: "UK", lang: "en-GB", default: true },
+      { name: "Android India", lang: "en_IN" },
+    ];
+    assert.equal(pickVoice(voices, "en-IN").name, "Android India");
+    assert.equal(pickVoice(voices.slice(0, 2), "en-IN").name, "UK");
   });
 });

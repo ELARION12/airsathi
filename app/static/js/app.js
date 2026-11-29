@@ -4,6 +4,7 @@ import {
   RTL_LANGUAGES,
   communitySentence,
   locationPayload,
+  pickVoice,
   planSpeech,
   readLanguage,
   readProfile,
@@ -182,11 +183,23 @@ function updateCommunity() {
 
 // ------------------------------------------------------------------ read aloud & print
 
+let speechRun = 0; // changes on every start and stop, so events from an older reading are ignored
+
 function stopSpeaking() {
+  speechRun += 1;
   window.speechSynthesis?.cancel();
   const button = $("speak-button");
   button.setAttribute("aria-pressed", "false");
   button.querySelector(".label").textContent = "Read aloud";
+}
+
+function noVoiceMessage(language) {
+  const option = [...$("language").options].find((item) => item.value === language);
+  const name = option?.textContent.match(/\(([^)]+)\)/)?.[1] ?? option?.textContent ?? language;
+  return (
+    `This browser has no ${name.trim()} voice, so it can't read the plan aloud. ` +
+    "Try another browser or a phone, or make the plan in English."
+  );
 }
 
 function toggleSpeech() {
@@ -194,17 +207,47 @@ function toggleSpeech() {
     setStatus("plan-status", "Read-aloud isn't supported in this browser.", "error");
     return;
   }
-  const button = $("speak-button");
-  if (button.getAttribute("aria-pressed") === "true") {
+  if ($("speak-button").getAttribute("aria-pressed") === "true") {
     stopSpeaking();
     return;
   }
+  const { language } = state.plan;
+  const locale = speechLocale(language);
+  // An empty list means the browser hasn't loaded its voices yet: let it choose one itself.
+  const voices = window.speechSynthesis.getVoices();
+  const voice = pickVoice(voices, locale);
+  if (voices.length && !voice) {
+    setStatus("plan-status", noVoiceMessage(language), "error");
+    return;
+  }
+  stopSpeaking();
+  const run = speechRun;
+  let started = false;
   const utterance = new SpeechSynthesisUtterance(planSpeech(state.plan));
-  utterance.lang = speechLocale(state.plan.language);
-  utterance.onend = stopSpeaking;
-  utterance.onerror = stopSpeaking;
-  window.speechSynthesis.cancel();
+  utterance.lang = locale;
+  if (voice) utterance.voice = voice;
+  utterance.onstart = () => {
+    started = true;
+  };
+  utterance.onend = () => {
+    if (run !== speechRun) return;
+    stopSpeaking();
+    // Chrome ends at once, without starting or reporting an error, when no voice fits.
+    if (!started) setStatus("plan-status", noVoiceMessage(language), "error");
+  };
+  utterance.onerror = (event) => {
+    if (run !== speechRun) return;
+    stopSpeaking();
+    if (event.error !== "interrupted" && event.error !== "canceled") {
+      setStatus(
+        "plan-status",
+        `Read-aloud stopped because the browser's voice failed (${event.error}). Please try again.`,
+        "error",
+      );
+    }
+  };
   window.speechSynthesis.speak(utterance);
+  const button = $("speak-button");
   button.setAttribute("aria-pressed", "true");
   button.querySelector(".label").textContent = "Stop reading";
 }
@@ -296,6 +339,8 @@ function init() {
     if (event.target.open && !$("assumptions-table").tBodies[0].rows.length) loadAssumptions();
   });
   window.addEventListener("pagehide", stopSpeaking);
+  // Chrome fills its voice list only after it is first asked; ask now so Read aloud can check it.
+  window.speechSynthesis?.getVoices();
 
   showAiStatus();
   if (saved.place) selectPlace(saved.place, { focus: false });

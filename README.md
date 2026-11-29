@@ -279,8 +279,8 @@ See [SECURITY.md](SECURITY.md) for reporting.
   network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
   fakes that record their calls. The real Claude and Gemini SDKs are also exercised offline,
   against a local port with nothing listening, to prove a provider outage falls back to rules.
-- **15 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
-  window labels, the community calculator and speech text.
+- **17 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
+  window labels, the community calculator, speech text and the choice of voice.
 - **Coverage spans every layer.**
   - Domain: AQI breakpoints, NAQI, windows and the impact physics.
   - Services: caching and de-duplication, upstream errors, and the Claude and Gemini adapters.
@@ -312,7 +312,8 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
 - **Display.** 44 px touch targets, light and dark themes, `prefers-reduced-motion`, and a print
   stylesheet.
 - **Language.** Plans in 11 languages with correct `lang` and `dir` (Urdu is right-to-left), and
-  **read aloud** through the browser's speech synthesis.
+  **read aloud** through the browser's speech synthesis, in a voice for the plan's language. If
+  the browser has no such voice, the app says so instead of staying silent.
 
 ## Run it
 
@@ -403,6 +404,9 @@ tests/                   # pytest suite + tests/js (node:test)
   behind Redis to scale out.
 - **English fallback.** The rules-engine fallback is English-only, and the UI says so when the
   AI translation is unavailable.
+- **Read-aloud voices.** Read aloud can only use the voices the browser has. In a live check,
+  Chrome on a Linux desktop offered online English and Hindi voices only, so there it needs the
+  internet and can't read the other nine languages.
 
 ## Credits and licence
 
