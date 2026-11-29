@@ -1,0 +1,304 @@
+// AirSathi UI controller: wires the forms to the API and keeps state in this browser only.
+import { api } from "./api.js";
+import {
+  RTL_LANGUAGES,
+  communitySentence,
+  locationPayload,
+  planSpeech,
+  readLanguage,
+  readProfile,
+  speechLocale,
+} from "./format.js";
+import {
+  appendChat,
+  renderAir,
+  renderAssumptions,
+  renderPlaces,
+  renderPlan,
+  setStatus,
+} from "./render.js";
+
+const STORAGE_KEY = "airsathi:v1";
+const MAX_HISTORY = 6;
+const $ = (id) => document.getElementById(id);
+
+const state = { place: null, plan: null, history: [], busy: false };
+
+// ------------------------------------------------------------------ persistence (local only)
+
+function loadSaved() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function save(partial) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...loadSaved(), ...partial }));
+  } catch {
+    // Storage can be disabled or full; the app works without it.
+  }
+}
+
+function formValues(form) {
+  const values = Object.fromEntries(new FormData(form).entries());
+  for (const box of form.querySelectorAll('input[type="checkbox"]')) values[box.name] = box.checked;
+  return values;
+}
+
+function fillForm(form, values) {
+  for (const [name, value] of Object.entries(values ?? {})) {
+    const field = form.elements.namedItem(name);
+    if (!field || field instanceof RadioNodeList) continue;
+    if (field.type === "checkbox") field.checked = Boolean(value);
+    else field.value = String(value);
+  }
+}
+
+function currentProfile() {
+  return readProfile(formValues($("profile-form")));
+}
+
+function currentLanguage() {
+  return readLanguage($("language").value);
+}
+
+// ------------------------------------------------------------------ helpers
+
+function reveal(id) {
+  $(id).hidden = false;
+}
+
+function setBusy(button, busy) {
+  button.disabled = busy;
+  button.setAttribute("aria-busy", String(busy));
+}
+
+// ------------------------------------------------------------------ location & air
+
+async function searchPlaces(event) {
+  event.preventDefault();
+  const input = $("place-input");
+  const query = input.value.trim();
+  if (query.length < 2) {
+    setStatus("location-status", "Type at least two letters of your city or area.", "error");
+    input.focus();
+    return;
+  }
+  setStatus("location-status", "Searching…");
+  try {
+    const places = await api.geocode(query);
+    const first = renderPlaces(places, selectPlace);
+    setStatus(
+      "location-status",
+      places.length ? `${places.length} place${places.length > 1 ? "s" : ""} found. Choose yours.` : "No places found. Try a nearby city.",
+      places.length ? "info" : "error",
+    );
+    first?.focus();
+  } catch (error) {
+    setStatus("location-status", error.message, "error");
+  }
+}
+
+function useMyLocation() {
+  if (!("geolocation" in navigator)) {
+    setStatus("location-status", "Location isn't available in this browser. Please search instead.", "error");
+    return;
+  }
+  setStatus("location-status", "Finding your location…");
+  navigator.geolocation.getCurrentPosition(
+    (position) =>
+      selectPlace({
+        name: "Your location",
+        label: "Your location",
+        latitude: Number(position.coords.latitude.toFixed(2)), // ~1 km is plenty, and more private
+        longitude: Number(position.coords.longitude.toFixed(2)),
+      }),
+    () => setStatus("location-status", "We couldn't get your location. Please search for your city instead.", "error"),
+    { enableHighAccuracy: false, timeout: 10_000, maximumAge: 600_000 },
+  );
+}
+
+async function selectPlace(place, { focus = true } = {}) {
+  state.place = locationPayload(place);
+  state.history = [];
+  $("chat-log").replaceChildren();
+  $("place-results").hidden = true;
+  setStatus("location-status", `Loading live air quality for ${state.place.name}…`);
+  try {
+    const report = await api.air(state.place);
+    renderAir(report);
+    save({ place: state.place });
+    ["air", "household", "ask"].forEach(reveal);
+    setStatus("location-status", `Showing live air quality for ${state.place.name}.`, "ok");
+    if (focus) $("air-title").focus();
+  } catch (error) {
+    setStatus("location-status", error.message, "error");
+  }
+}
+
+// ------------------------------------------------------------------ plan
+
+async function buildPlan(event) {
+  event.preventDefault();
+  const form = $("profile-form");
+  if (!form.checkValidity()) {
+    form.reportValidity();
+    setStatus("plan-status", "Please fix the highlighted answers.", "error");
+    return;
+  }
+  if (!state.place || state.busy) return;
+  const button = $("plan-button");
+  const profile = currentProfile();
+  const language = currentLanguage();
+  save({ profile, language });
+  state.busy = true;
+  setBusy(button, true);
+  setStatus("plan-status", "Building your personalised plan. AI plans can take up to 30 seconds…");
+  try {
+    const response = await api.plan({ location: state.place, profile, language });
+    state.plan = response.plan;
+    renderPlan(response, { requestedLanguage: language, rtl: RTL_LANGUAGES.includes(response.plan.language) });
+    state.lastImpact = response.impact;
+    updateCommunity();
+    reveal("plan");
+    setStatus("plan-status", "Your plan is ready.", "ok");
+    $("plan-title").focus();
+  } catch (error) {
+    setStatus("plan-status", error.message, "error");
+  } finally {
+    state.busy = false;
+    setBusy(button, false);
+  }
+}
+
+function updateCommunity() {
+  const slider = $("households");
+  $("households-out").value = slider.value;
+  if (state.lastImpact) $("community-result").textContent = communitySentence(state.lastImpact, slider.value);
+}
+
+// ------------------------------------------------------------------ read aloud & print
+
+function stopSpeaking() {
+  window.speechSynthesis?.cancel();
+  const button = $("speak-button");
+  button.setAttribute("aria-pressed", "false");
+  button.querySelector(".label").textContent = "Read aloud";
+}
+
+function toggleSpeech() {
+  if (!("speechSynthesis" in window) || !state.plan) {
+    setStatus("plan-status", "Read-aloud isn't supported in this browser.", "error");
+    return;
+  }
+  const button = $("speak-button");
+  if (button.getAttribute("aria-pressed") === "true") {
+    stopSpeaking();
+    return;
+  }
+  const utterance = new SpeechSynthesisUtterance(planSpeech(state.plan));
+  utterance.lang = speechLocale(state.plan.language);
+  utterance.onend = stopSpeaking;
+  utterance.onerror = stopSpeaking;
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utterance);
+  button.setAttribute("aria-pressed", "true");
+  button.querySelector(".label").textContent = "Stop reading";
+}
+
+// ------------------------------------------------------------------ ask
+
+async function ask(event) {
+  event?.preventDefault();
+  const textarea = $("question");
+  const question = textarea.value.trim();
+  if (question.length < 2) {
+    setStatus("ask-status", "Please type a question first.", "error");
+    textarea.focus();
+    return;
+  }
+  if (!state.place) return;
+  const button = $("ask-button");
+  const language = currentLanguage();
+  appendChat("user", question);
+  textarea.value = "";
+  setBusy(button, true);
+  setStatus("ask-status", "AirSathi is thinking…");
+  try {
+    const response = await api.ask({
+      location: state.place,
+      question,
+      profile: currentProfile(),
+      language,
+      history: state.history.slice(-MAX_HISTORY),
+    });
+    const answerLang = response.source === "ai" ? language : "en";
+    appendChat("assistant", response.answer, { lang: answerLang, dir: RTL_LANGUAGES.includes(answerLang) ? "rtl" : "ltr" });
+    state.history.push({ role: "user", content: question }, { role: "assistant", content: response.answer.slice(0, 1200) });
+    state.history = state.history.slice(-MAX_HISTORY);
+    setStatus("ask-status", "");
+  } catch (error) {
+    setStatus("ask-status", error.message, "error");
+    textarea.value = question;
+  } finally {
+    setBusy(button, false);
+    textarea.focus();
+  }
+}
+
+// ------------------------------------------------------------------ boot
+
+async function loadAssumptions() {
+  try {
+    renderAssumptions(await api.assumptions());
+  } catch {
+    // Non-critical: the methodology text above still explains the model.
+  }
+}
+
+async function showAiStatus() {
+  try {
+    const health = await api.health();
+    const names = { anthropic: "Claude (Anthropic)", gemini: "Gemini (Google)" };
+    $("ai-status").textContent = health.llm_provider in names
+      ? `AI assistant: ${names[health.llm_provider]}.`
+      : "AI assistant: offline. Plans come from AirSathi's built-in rules.";
+  } catch {
+    $("ai-status").textContent = "";
+  }
+}
+
+function init() {
+  const saved = loadSaved();
+  fillForm($("profile-form"), saved.profile);
+  if (saved.language) $("language").value = readLanguage(saved.language);
+
+  $("search-form").addEventListener("submit", searchPlaces);
+  $("geo-button").addEventListener("click", useMyLocation);
+  $("profile-form").addEventListener("submit", buildPlan);
+  $("speak-button").addEventListener("click", toggleSpeech);
+  $("print-button").addEventListener("click", () => window.print());
+  $("households").addEventListener("input", updateCommunity);
+  $("ask-form").addEventListener("submit", ask);
+  $("question").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) ask(event);
+  });
+  for (const chip of document.querySelectorAll(".suggestions .chip-btn")) {
+    chip.addEventListener("click", () => {
+      $("question").value = chip.textContent;
+      ask();
+    });
+  }
+  $("assumptions-details").addEventListener("toggle", (event) => {
+    if (event.target.open && !$("assumptions-table").tBodies[0].rows.length) loadAssumptions();
+  });
+  window.addEventListener("pagehide", stopSpeaking);
+
+  showAiStatus();
+  if (saved.place) selectPlace(saved.place, { focus: false });
+}
+
+init();

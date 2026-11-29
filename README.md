@@ -1,0 +1,306 @@
+# AirSathi: your family's smog-season companion
+
+[![CI](https://github.com/ELARION12/airsathi/actions/workflows/ci.yml/badge.svg)](https://github.com/ELARION12/airsathi/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+![Coverage 99%](https://img.shields.io/badge/coverage-99%25-brightgreen)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+**AirSathi** ("air companion") is a GenAI-powered assistant that helps families and communities
+get through severe winter smog. It reads **live air quality for your exact location**, learns
+**how your household lives**, and writes a **personalised low-emission daily routine, indoor air
+hacks and sustainable swaps**. Every recommendation carries a **computed measure of its direct
+impact**: how much smog it keeps out of your lungs, in cigarette equivalents, and how much CO₂
+and traffic exhaust it keeps out of your city.
+
+> On a Delhi winter day with US AQI 229, a family of four (with a child, a grandparent and
+> asthma) who commute 12 km by petrol car breathes the equivalent of **≈5.8 cigarettes a day**.
+> Their AirSathi plan cuts that to **≈3.3 (−43%)** and saves **14.4 kg CO₂ and 120 vehicle-km a
+> week**. If 25 households on their street did the same, that adds up to **18.7 tonnes of CO₂
+> a year**.
+
+---
+
+## Contents
+
+- [Problem statement → features](#problem-statement--features)
+- [How it works](#how-it-works)
+- [The impact model](#the-impact-model)
+- [GenAI design](#genai-design)
+- [Evaluation criteria](#evaluation-criteria): [code quality](#code-quality) ·
+  [security](#security) · [efficiency](#efficiency) · [testing](#testing) ·
+  [accessibility](#accessibility)
+- [Run it](#run-it) · [Configuration](#configuration) · [API](#api) ·
+  [Project layout](#project-layout) · [Limitations](#limitations-and-next-steps)
+
+## Problem statement → features
+
+| The challenge asks for… | AirSathi delivers |
+|---|---|
+| A **GenAI-powered assistant** | Claude (`claude-opus-5-5`, structured outputs) or Gemini writes the plan and answers follow-up questions, grounded in live data. If no key is set, a deterministic planner takes over so the app always works. |
+| Help **navigating severe winter smog and urban air pollution** | Live US AQI and India's National AQI (CPCB), PM2.5/PM10/NO₂/O₃/SO₂/CO, a 24-hour forecast chart (plus a data table), the **cleanest hours** for going out or airing the home, and the **smoggiest hours** to stay in. |
+| **Low-emission daily routines** | A time-stamped, chronological routine: when to keep windows shut, when to mask up, when to exercise, when to ventilate, when to stay in, how to sleep in clean air. |
+| **Indoor air-quality hacks** | Bedroom HEPA purifier or a low-cost DIY box-fan filter, sealing gaps, wet cleaning, and removing indoor sources: smoking, incense or mosquito coils, solid-fuel cooking and heating. |
+| **Sustainable alternatives** | Commute switches (metro, cycling for short trips when the air allows), carpooling, trip chaining and no idling, clean cooking and heating, never burning leaves or rubbish. |
+| Tailored to their **location** | Place search or browser location. Times are in the local time zone. Indian users get NAQI and a community step that uses the CPCB *Sameer* app and their RWA. |
+| Tailored to their **lifestyle** | Household make-up (children, seniors, asthma/COPD/heart disease, pregnancy), commute mode, distance and days, mask, exercise time, cooking fuel, heating, purifiers, smoking and incense. |
+| **Clearly explaining the direct impact of their choices** | Each action shows a badge such as *"−16% daily PM2.5 dose · ≈0.9 fewer cigarettes/day"* or *"−14.4 kg CO₂/week"*, plus a plain-words *"Why it matters"*. A before/after dose meter shows the effect of the whole plan, a table lists every action assessed, and the methodology lists every constant with its source. |
+| For **families and communities** | 11 Indian languages, read-aloud and print, a follow-up chat, and a *"Do it together"* slider that multiplies one household's savings across the neighbourhood. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    UI["Browser UI<br/>(vanilla JS, no build step)"] -- "GET /api/geocode, /api/air" --> API["FastAPI<br/>+ security middleware"]
+    UI -- "POST /api/plan, /api/ask" --> API
+    API --> GEO["Open-Meteo Geocoding"]
+    API --> AQ["Open-Meteo Air Quality<br/>(CAMS forecasts)"]
+    API --> REPORT["Air report<br/>AQI · NAQI · clean/peak windows"]
+    REPORT --> IMPACT["Impact engine<br/>exposure + CO₂ model"]
+    IMPACT --> PLANNER["Planner"]
+    PLANNER -- "<facts> JSON" --> LLM{{"Claude or Gemini"}}
+    LLM -- "structured plan + impact_ref ids" --> PLANNER
+    PLANNER -. "no key / error" .-> RULES["Deterministic rules plan"]
+```
+
+A plan request flows through these steps:
+
+1. **Fetch.** One Open-Meteo call returns current conditions plus 72 hourly values (24 h back
+   for daily means and 48 h ahead for the forecast). Coordinates are rounded to about 1 km
+   before they leave the server, which protects privacy and lets neighbours share cache entries.
+2. **Interpret.** `app/domain/report.py` computes the US AQI (EPA breakpoints, 2024 revision),
+   India's NAQI, cigarette equivalence, and the cleanest and smoggiest forecast windows. It
+   limits these to waking hours and never lets a window cross midnight.
+3. **Quantify.** `app/domain/impact.py` models the household's daily inhaled PM2.5 dose. It
+   then re-runs the model once per candidate action to measure that action's direct effect, and
+   once for the whole plan.
+4. **Write.** The LLM receives only computed facts and writes the narrative in the chosen
+   language. Each item cites a candidate action by id (`impact_ref`), and **the server attaches
+   the computed numbers**, so the model cannot invent a figure.
+5. **Guard.** The model's output is sanitised and length-bounded, empty sections are filled
+   from the rules engine, and AI plans are cached for 30 minutes.
+
+## The impact model
+
+All constants live in [`app/domain/factors.py`](app/domain/factors.py). The app serves them at
+`GET /api/assumptions` and lists them in the UI under *"How AirSathi calculates impact"*.
+
+| Quantity | Model | Source |
+|---|---|---|
+| Daily dose (µg/day) | Σ concentration × breathing rate × hours, over sleep, home, commute and exercise | US EPA *Exposure Factors Handbook* (2011), ch. 6 |
+| Breathing rates | sleep 0.3, indoors 0.5, seated travel 0.6, walking/cycling 1.6, exercise 2.5 m³/h | US EPA EFH |
+| Indoor PM2.5 | Steady-state single-zone mass balance: `C_in = (P·a·C_out + S·(a₀+k)) / (a + k + η·CADR/V)` with P = 0.8, a = 1.0 h⁻¹ (0.5 sealed), k = 0.2 h⁻¹, η = 0.5, V = 35 m³ | US EPA *Guide to Air Cleaners in the Home* |
+| Indoor sources | Increments with windows shut: smoking +30, incense/coils +15, biomass cooking +100, wood/coal heating +60 µg/m³ | Mid-range estimates from household air-pollution studies |
+| Masks | Real-world reduction including leakage: N95 80%, surgical 40%, cloth 15% | Mask fit-factor studies (conservative for face-seal leakage) |
+| Commute exposure | In-cabin or roadside PM2.5 relative to ambient air, per mode (e.g. car with recirculation 0.6×, two-wheeler 1.3×) | Delhi transport-microenvironment studies (e.g. Goel et al., 2015) |
+| CO₂ | kg per passenger-km by mode (petrol car 0.15, metro 0.03…); carpooling divides by occupancy | IPCC fuel factors × typical Indian fuel economy and occupancy |
+| Cigarettes | Breathing 22 µg/m³ of PM2.5 for 24 h ≈ smoking one cigarette | Berkeley Earth (Muller & Muller, 2015) |
+
+Choosing between alternatives (for example the DIY filter versus a purifier, or carpooling
+versus transit) never double-counts: the alternatives are shown with their own impact, but only
+one is folded into the plan total.
+
+## GenAI design
+
+- **Two providers, one interface.** `app/services/llm.py` defines a small `LLMClient` protocol
+  with two implementations:
+  - **Claude** through the official `anthropic` SDK. It calls `beta.messages.parse` with a
+    Pydantic output schema, `effort: low` for fast responses, and server-side fallbacks enabled.
+  - **Gemini** through `google-genai` with a `response_schema`.
+
+  `LLM_PROVIDER=auto` uses whichever key is configured.
+- **Grounded generation.** Every dynamic value goes into one `<facts>` JSON block: air, household
+  and impact, including the list of *candidate actions* that already passed the impact filter.
+  The system prompt tells the model to quote numbers only from those facts.
+- **Numbers the model cannot fake.** The model picks actions by `impact_ref`. The server then
+  attaches each action's computed `ActionImpact`, crediting it at most once, and ignores any
+  citation of an action the household was never offered.
+- **Prompt-injection hardening.** User text (place names, questions, chat history) has its angle
+  brackets neutralised so it cannot close the `<facts>` or `<question>` delimiters. The system
+  prompts treat all of it as data, the chat history is normalised and capped at 6 turns, and
+  inputs are length-bounded.
+- **Safe output.** LLM text is stripped of control and bidi-override characters, clipped on word
+  boundaries, rendered with `textContent` only, and accompanied by a medical disclaimer.
+- **Graceful degradation.** If the key is missing, the provider fails, the model refuses or the
+  output is invalid, the user still gets a complete, sensible plan from the rules engine. That
+  fallback is not cached, so the next request retries the AI.
+
+## Evaluation criteria
+
+### Code quality
+
+- **Clear layers.**
+  - `app/domain/`: pure logic with no I/O. AQI science, forecast windows, the impact engine and
+    the rules plan.
+  - `app/services/`: I/O. Upstream APIs, LLMs, caching and orchestration.
+  - `app/main.py`: the HTTP layer.
+  - `app/static/`: the UI.
+- **Typed throughout.** Pydantic v2 models define every API contract and the LLM output schema.
+  `mypy` runs with `disallow_untyped_defs`, `warn_return_any` and the pydantic plugin.
+- **Consistent style.** `ruff` handles linting (pycodestyle, pyflakes, bugbear, bandit `S`
+  rules, pyupgrade, simplify) and formatting. CI enforces it.
+- **Readable.** Functions are small, and docstrings explain *why*. Each number traces back to a
+  named constant with its source.
+
+### Security
+
+| Area | Control |
+|---|---|
+| Secrets | API keys come only from the environment or `.env` (git- and docker-ignored). They are held as `SecretStr` so they never reach logs or reprs, and never reach the browser. |
+| Input validation | Strict Pydantic models: unknown fields are rejected, numbers are bounded, NaN and ∞ are refused, and text is NFC-normalised with control, zero-width and bidi-override characters stripped. A 422 response states where and why but **never echoes the submitted values**. |
+| HTTP hardening | Strict **CSP** with no inline script or style, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, a locked-down `Permissions-Policy` (only geolocation, same-origin), COOP/CORP, **HSTS** in production, and `Cache-Control: no-store` on the API. |
+| Abuse limits | Per-client sliding-window **rate limits**: 60/min overall and 8/min for GenAI endpoints, with `Retry-After`. A **16 KB body cap** also applies to streamed bodies. `TrustedHost` validates the Host header. |
+| XSS | The UI builds the DOM with `textContent` and `createElement` only. A test fails the build if `innerHTML`, `eval` or similar appear. |
+| Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any upstream call. |
+| Supply chain | Dependencies are pinned. `pip-audit` runs in CI and Dependabot watches pip, Actions and Docker. The container runs as a non-root user without a server banner. |
+
+See [SECURITY.md](SECURITY.md) for reporting.
+
+### Efficiency
+
+- **Caching at every layer.**
+  - Air data: 15 min per ~1 km cell.
+  - Geocoding: 24 h.
+  - Plans: 30 min, keyed by location cell, household, language and observation time.
+- **In-flight de-duplication.** N identical concurrent requests trigger exactly one upstream or
+  LLM call. This is tested.
+- **Minimal upstream calls.** One air-quality call returns current conditions plus the 72-hour
+  series, and all requests share one pooled HTTP client.
+- **Low latency.** Claude runs with `effort: low`, and the deterministic engine never waits on
+  the network.
+- **Small frontend.** The UI has no framework and no build step. Its JS, CSS and HTML total
+  about 20 KB gzipped, and responses are gzip-compressed.
+
+### Testing
+
+- **203 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
+  network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
+  fakes that record their calls.
+- **15 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
+  window labels, the community calculator and speech text.
+- **Coverage spans every layer.**
+  - Domain: AQI breakpoints, NAQI, windows and the impact physics.
+  - Services: caching and de-duplication, upstream errors, and the Claude and Gemini adapters.
+  - Prompts and planner: prompt-injection containment, and the merging and fallbacks.
+  - HTTP stack: validation, rate limits, body limits, host checks and headers.
+  - UI: static accessibility and XSS checks.
+- **Regression tests for real bugs found along the way**, for example a `NaN` body that used to
+  cause a 500, and text clipping that dropped a whole word.
+
+```bash
+pip install -r requirements-dev.txt
+ruff check . && ruff format --check . && mypy && pytest --cov=app
+npm test
+```
+
+### Accessibility
+
+Built to WCAG 2.2 AA practices, and checked by automated tests in
+[`tests/test_frontend_static.py`](tests/test_frontend_static.py):
+
+- **Structure.** Semantic landmarks, a skip link, a single `h1` with ordered headings, and a
+  `<label>` for every control.
+- **Announcements.** Live regions announce status and errors, and the chat is a `role="log"`.
+- **Focus.** Focus moves to each new section once it loads, and focus styles are visible.
+- **Charts.** The forecast chart has an SVG `<title>` and `<desc>` that summarise it, plus a
+  full data table.
+- **Contrast.** AQI badge text colour is computed to meet ≥ 4.5:1 contrast for every band.
+- **Display.** 44 px touch targets, light and dark themes, `prefers-reduced-motion`, and a print
+  stylesheet.
+- **Language.** Plans in 11 languages with correct `lang` and `dir` (Urdu is right-to-left), and
+  **read aloud** through the browser's speech synthesis.
+
+## Run it
+
+Requires Python 3.12+. Node 20+ is only needed for the frontend unit tests.
+
+```bash
+git clone https://github.com/ELARION12/airsathi.git && cd airsathi
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # optional: add ANTHROPIC_API_KEY or GEMINI_API_KEY
+uvicorn app.main:app --reload
+# open http://localhost:8000
+```
+
+Without an API key everything works except the AI-written text. The plan then comes from the
+built-in rules engine, and the footer shows which mode is active.
+
+With Docker:
+
+```bash
+docker build -t airsathi .
+docker run --rm -p 8000:8000 --env-file .env airsathi
+```
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `auto` | `auto` (Claude, then Gemini, then rules), `anthropic`, `gemini` or `none` |
+| `ANTHROPIC_API_KEY` | none | Enables Claude |
+| `ANTHROPIC_MODEL` / `ANTHROPIC_EFFORT` | `claude-opus-5-5` / `low` | Claude model and effort level |
+| `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | none | Enables Gemini |
+| `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model |
+| `ENVIRONMENT` | `development` | `production` enables HSTS |
+| `ALLOWED_HOSTS` | `*` | Comma-separated Host header allow-list |
+| `RATE_LIMIT_PER_MINUTE` / `GENAI_RATE_LIMIT_PER_MINUTE` | `60` / `8` | Per-client request budgets |
+| `MAX_BODY_BYTES` | `16384` | Request body cap |
+| `AIR_CACHE_TTL_SECONDS` / `GEOCODE_CACHE_TTL_SECONDS` / `PLAN_CACHE_TTL_SECONDS` | `900` / `86400` / `1800` | Cache lifetimes |
+| `HTTP_TIMEOUT_SECONDS` / `LLM_TIMEOUT_SECONDS` | `10` / `60` | Upstream timeouts |
+| `FORWARDED_ALLOW_IPS` (container) | `127.0.0.1` | Proxies trusted for `X-Forwarded-For`; set this to your load balancer so rate limits are per visitor |
+
+## API
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/health` | Status, version and active GenAI provider |
+| `GET` | `/api/geocode?q=Delhi` | Place search |
+| `GET` | `/api/air?latitude=28.65&longitude=77.23&name=Delhi&country_code=IN` | Air report: AQI, NAQI, pollutants, 24 h forecast, clean and peak windows |
+| `POST` | `/api/plan` | `{location, profile, language}` → plan, impact report, air report and disclaimer |
+| `POST` | `/api/ask` | `{location, question, profile?, language?, history?}` → answer |
+| `GET` | `/api/assumptions` | Every model constant, its unit and its source |
+| `GET` | `/api/openapi.json` | OpenAPI 3 schema |
+
+## Project layout
+
+```text
+app/
+├── main.py              # FastAPI app factory, routes, error handlers
+├── config.py            # typed settings (env / .env)
+├── schemas.py           # API + LLM contracts (Pydantic)
+├── security.py          # CSP & headers, body limit, rate limiting (pure ASGI)
+├── textutil.py          # sanitising and clipping text
+├── domain/              # pure logic with no I/O
+│   ├── aqi.py           #   US AQI, India NAQI, cigarette equivalence
+│   ├── windows.py       #   cleanest / smoggiest forecast windows
+│   ├── report.py        #   upstream snapshot → AirReport
+│   ├── factors.py       #   every model constant, with sources
+│   ├── impact.py        #   exposure + CO₂ model, per-action impact
+│   └── rules_plan.py    #   deterministic plan and answers
+├── services/            # I/O and orchestration
+│   ├── air_quality.py   #   Open-Meteo air quality (cached)
+│   ├── geocoding.py     #   Open-Meteo geocoding (cached)
+│   ├── cache.py         #   TTL + LRU cache with in-flight de-duplication
+│   ├── llm.py           #   Claude / Gemini adapters, provider selection
+│   ├── prompts.py       #   grounded, injection-hardened prompts
+│   └── planner.py       #   data → impact → AI or rules plan
+└── static/              # accessible single-page UI (no build step)
+tests/                   # pytest suite + tests/js (node:test)
+```
+
+## Limitations and next steps
+
+- **Data resolution.** Forecasts come from CAMS models on a roughly 10–40 km grid, not
+  street-level sensors. A next step is blending in CPCB station data where it is available.
+- **Estimates, not measurements.** Impact figures are averages for an adult in the household,
+  not personal measurements, and not medical advice.
+- **Single process.** Caches and rate limits live in memory, per process. Run several instances
+  behind Redis to scale out.
+- **English fallback.** The rules-engine fallback is English-only, and the UI says so when the
+  AI translation is unavailable.
+
+## Credits and licence
+
+Air quality and geocoding data come from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) and
+are based on Copernicus Atmosphere Monitoring Service forecasts. The code is released under the
+[MIT licence](LICENSE).

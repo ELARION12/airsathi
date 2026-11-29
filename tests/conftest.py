@@ -1,0 +1,269 @@
+"""Shared fixtures: a realistic synthetic smog day, fake upstreams and a fake LLM.
+
+No test touches the network or a real GenAI provider.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.domain.report import AirSnapshot, build_air_report
+from app.main import Services, create_app
+from app.schemas import (
+    AirReport,
+    CommuteMode,
+    HouseholdProfile,
+    ImpactRef,
+    LLMPlan,
+    LLMRoutineStep,
+    LLMTip,
+    Location,
+)
+from app.services.air_quality import AirQualityService, parse_air_quality
+from app.services.geocoding import GeocodingService
+from app.services.llm import ChatMessage, LLMError
+from app.services.planner import PlannerService
+
+# A Delhi-like winter day: smog trapped overnight, clearing in the early afternoon.
+PM25_BY_HOUR = (
+    180, 175, 170, 165, 160, 165, 170, 175, 170, 160, 140, 120,
+    100, 80, 70, 75, 90, 120, 150, 180, 210, 240, 230, 200,
+)  # fmt: skip
+CURRENT_TIME = "2026-11-29T15:30"
+
+
+def make_payload(**overrides: Any) -> dict[str, Any]:
+    """An Open-Meteo air-quality response: 72 hourly values (yesterday, today, tomorrow)."""
+    times = [f"2026-11-{day}T{hour:02d}:00" for day in (28, 29, 30) for hour in range(24)]
+    pm2_5 = [float(PM25_BY_HOUR[i % 24]) for i in range(72)]
+    payload: dict[str, Any] = {
+        "latitude": 28.65,
+        "longitude": 77.25,
+        "timezone": "Asia/Kolkata",
+        "current": {
+            "time": CURRENT_TIME,
+            "us_aqi": 229,
+            "pm2_5": 75.0,
+            "pm10": 120.0,
+            "nitrogen_dioxide": 40.2,
+            "ozone": 30.1,
+            "sulphur_dioxide": 12.0,
+            "carbon_monoxide": 900.0,
+        },
+        "hourly": {"time": times, "pm2_5": pm2_5, "pm10": [v * 1.6 for v in pm2_5]},
+    }
+    payload.update(overrides)
+    return payload
+
+
+GEOCODE_PAYLOAD: dict[str, Any] = {
+    "results": [
+        {
+            "name": "Delhi",
+            "latitude": 28.65195,
+            "longitude": 77.23149,
+            "admin1": "National Capital Territory of Delhi",
+            "country": "India",
+            "country_code": "IN",
+        },
+        {"name": "Delhi", "latitude": 42.27, "longitude": -74.91, "admin1": "New York"},
+        {"name": "Broken entry", "latitude": "not-a-number", "longitude": 1},
+    ]
+}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep real API keys or provider settings on the developer's machine out of tests."""
+    for name in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "LLM_PROVIDER"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def payload() -> dict[str, Any]:
+    return make_payload()
+
+
+@pytest.fixture
+def snapshot(payload: dict[str, Any]) -> AirSnapshot:
+    return parse_air_quality(payload)
+
+
+@pytest.fixture
+def delhi() -> Location:
+    return Location(latitude=28.6519, longitude=77.2315, name="Delhi", country_code="IN")
+
+
+@pytest.fixture
+def report(snapshot: AirSnapshot, delhi: Location) -> AirReport:
+    return build_air_report(snapshot, delhi)
+
+
+@pytest.fixture
+def car_family() -> HouseholdProfile:
+    return HouseholdProfile(
+        adults=2,
+        children=1,
+        seniors=1,
+        respiratory_condition=True,
+        commute_mode=CommuteMode.CAR_PETROL,
+        commute_km=12,
+        incense_or_coils=True,
+    )
+
+
+def make_llm_plan() -> LLMPlan:
+    return LLMPlan(
+        headline="Smoggy day in Delhi: plan around the clean afternoon.",
+        risk_note="Grandma and the children should stay indoors tonight.",
+        daily_routine=[
+            LLMRoutineStep(
+                time="1–3 PM",
+                title="Walk in the cleanest hours",
+                detail="Take your 30-minute walk after lunch.",
+                why="",
+                impact_ref=ImpactRef.EXERCISE_TIMING,
+            ),
+            LLMRoutineStep(
+                time="8 PM",
+                title="Shut every window",
+                detail="Close up before the evening peak.",
+                why="Keeps the worst smog outside.",
+                impact_ref=ImpactRef.EXERCISE_TIMING,  # duplicate citation: no second badge
+            ),
+            LLMRoutineStep(
+                time="9 PM",
+                title="   ",
+                detail="Dropped because the title is blank.",
+                why="",
+                impact_ref=ImpactRef.NONE,
+            ),
+        ],
+        indoor_hacks=[
+            LLMTip(
+                title="Filter the bedroom air",
+                detail="Run a HEPA purifier with the door closed.",
+                why="",
+                impact_ref=ImpactRef.BEDROOM_PURIFIER,
+            ),
+            LLMTip(
+                title="Fix the leaky window",
+                detail="Use foam tape on the gaps.",
+                why="Less smog seeps in.",
+                impact_ref=ImpactRef.SMOKE_FREE_HOME,  # an action this household wasn't offered
+            ),
+        ],
+        sustainable_swaps=[],
+        community_action="",
+    )
+
+
+class FakeLLM:
+    """Stands in for Claude/Gemini; records calls and can fail on demand."""
+
+    provider = "fake"
+    model = "fake-model"
+
+    def __init__(
+        self,
+        plan: LLMPlan | None = None,
+        answer_text: str = "Yes, between 1 and 3 PM.",
+        error: Exception | None = None,
+    ) -> None:
+        self.plan = plan or make_llm_plan()
+        self.answer_text = answer_text
+        self.error = error
+        self.plan_calls: list[tuple[str, str]] = []
+        self.answer_calls: list[tuple[str, list[ChatMessage]]] = []
+        self.closed = False
+
+    async def generate_plan(self, system: str, prompt: str) -> LLMPlan:
+        self.plan_calls.append((system, prompt))
+        if self.error:
+            raise self.error
+        return self.plan
+
+    async def answer(self, system: str, messages: list[ChatMessage]) -> str:
+        self.answer_calls.append((system, messages))
+        if self.error:
+            raise self.error
+        return self.answer_text
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def failing_llm() -> FakeLLM:
+    return FakeLLM(error=LLMError("provider down"))
+
+
+class Upstream:
+    """httpx MockTransport handler imitating the Open-Meteo APIs."""
+
+    def __init__(self) -> None:
+        self.air_payload: Any = make_payload()
+        self.geocode_payload: Any = GEOCODE_PAYLOAD
+        self.air_status = 200
+        self.geocode_status = 200
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.host == "air-quality-api.open-meteo.com":
+            return httpx.Response(self.air_status, json=self.air_payload)
+        if request.url.host == "geocoding-api.open-meteo.com":
+            return httpx.Response(self.geocode_status, json=self.geocode_payload)
+        return httpx.Response(404)
+
+    def count(self, host: str) -> int:
+        return sum(1 for r in self.requests if r.url.host == host)
+
+
+@pytest.fixture
+def upstream() -> Upstream:
+    return Upstream()
+
+
+def make_http_client(upstream: Upstream) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+
+
+ClientFactory = Callable[..., TestClient]
+
+
+@pytest.fixture
+def make_client(upstream: Upstream) -> Iterator[ClientFactory]:
+    """Build a TestClient for the full app (middleware included) on mocked upstreams."""
+    clients: list[TestClient] = []
+
+    def factory(llm: FakeLLM | None = None, **settings_overrides: Any) -> TestClient:
+        options: dict[str, Any] = {"llm_provider": "none", "environment": "test"}
+        options.update(settings_overrides)
+        settings = Settings(_env_file=None, **options)  # type: ignore[call-arg]
+        http = make_http_client(upstream)
+        services = Services(
+            geocoder=GeocodingService(http, cache_ttl=60, timeout=5),
+            planner=PlannerService(
+                AirQualityService(http, cache_ttl=60, timeout=5), llm, cache_ttl=60
+            ),
+        )
+        client = TestClient(create_app(settings, services=services))
+        client.__enter__()
+        clients.append(client)
+        return client
+
+    yield factory
+    for client in clients:
+        client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def client(make_client: ClientFactory) -> TestClient:
+    return make_client()

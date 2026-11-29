@@ -1,0 +1,58 @@
+[project]
+name = "airsathi"
+version = "1.0.0"
+description = "AirSathi - a GenAI assistant that helps families navigate winter smog and urban air pollution."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+# Runtime dependencies are pinned in requirements.txt for reproducible, auditable installs.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",   # pycodestyle + pyflakes
+  "I",             # import sorting
+  "B",             # bugbear
+  "UP",            # pyupgrade
+  "S",             # bandit security rules
+  "SIM",           # simplifications
+  "C4",            # comprehensions
+  "RUF",           # ruff-specific
+  "PTH",           # prefer pathlib
+  "ASYNC",         # async pitfalls
+]
+ignore = ["RUF001", "RUF002", "RUF003"]  # unicode (µ, ₂, –) is intentional in user-facing text
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["app"]
+plugins = ["pydantic.mypy"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_return_any = true
+strict_equality = true

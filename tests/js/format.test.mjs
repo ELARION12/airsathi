@@ -1,0 +1,195 @@
+// Unit tests for the DOM-free frontend helpers. Run with `npm test` (node --test).
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  AQI_BANDS,
+  aqiBand,
+  communityImpact,
+  communitySentence,
+  contrastRatio,
+  errorMessage,
+  forecastDescription,
+  formatNumber,
+  hourLabel,
+  locationPayload,
+  luminance,
+  niceAxisMax,
+  plainText,
+  planSpeech,
+  readLanguage,
+  readProfile,
+  speechLocale,
+  summariseForecast,
+  textColorFor,
+  timeLabel,
+  windowLabel,
+} from "../../app/static/js/format.js";
+
+describe("AQI bands and colour contrast", () => {
+  it("maps AQI values to EPA bands", () => {
+    assert.equal(aqiBand(0).key, "good");
+    assert.equal(aqiBand(50).key, "good");
+    assert.equal(aqiBand(51).key, "moderate");
+    assert.equal(aqiBand(229).label, "Very Unhealthy");
+    assert.equal(aqiBand(999).key, "hazardous");
+    assert.equal(aqiBand(Number.NaN).key, "good");
+    assert.equal(aqiBand(-5).key, "good");
+  });
+
+  it("computes WCAG contrast", () => {
+    assert.equal(luminance("#ffffff"), 1);
+    assert.equal(luminance("#000000"), 0);
+    assert.ok(Math.abs(contrastRatio("#ffffff", "#000000") - 21) < 1e-9);
+    assert.throws(() => luminance("red"), TypeError);
+  });
+
+  it("chooses readable text for every AQI badge (WCAG AA, 4.5:1)", () => {
+    for (const band of AQI_BANDS) {
+      const text = textColorFor(band.color);
+      assert.ok(contrastRatio(band.color, text) >= 4.5, `${band.key}: ${text} on ${band.color}`);
+    }
+    assert.equal(textColorFor("#ffff00"), "#000000");
+    assert.equal(textColorFor("#7e0023"), "#ffffff");
+  });
+});
+
+describe("time labels", () => {
+  it("formats hours and minutes", () => {
+    assert.equal(hourLabel("2026-11-29T00:00"), "12 AM");
+    assert.equal(hourLabel("2026-11-29T12:00"), "12 PM");
+    assert.equal(hourLabel("2026-11-29T14:00"), "2 PM");
+    assert.equal(hourLabel("garbage"), "");
+    assert.equal(timeLabel("2026-11-29T15:30"), "3:30 PM");
+    assert.equal(timeLabel(undefined), "");
+  });
+
+  it("formats windows like the server", () => {
+    const today = "2026-11-29T15:30";
+    assert.equal(windowLabel({ start: "2026-11-29T15:00", end: "2026-11-29T17:00" }, today), "3–5 PM");
+    assert.equal(windowLabel({ start: "2026-11-29T11:00", end: "2026-11-29T13:00" }), "11 AM–1 PM");
+    assert.equal(
+      windowLabel({ start: "2026-11-30T13:00", end: "2026-11-30T15:00" }, today),
+      "1–3 PM tomorrow",
+    );
+  });
+});
+
+describe("numbers and forecast summaries", () => {
+  it("formats numbers for Indian locales", () => {
+    assert.equal(formatNumber(18700), "18,700");
+    assert.equal(formatNumber(1234567), "12,34,567");
+    assert.equal(formatNumber(6.98, 1), "7.0");
+    assert.equal(formatNumber(Number.NaN), "-");
+  });
+
+  it("summarises a forecast for screen readers", () => {
+    const points = [
+      { time: "2026-11-29T15:00", aqi: 165 },
+      { time: "2026-11-29T21:00", aqi: 308 },
+      { time: "2026-11-30T13:00", aqi: 158 },
+    ];
+    assert.deepEqual(summariseForecast(points), { min: points[2], max: points[1] });
+    assert.equal(summariseForecast([]), null);
+    assert.match(forecastDescription(points), /from 158 \(Unhealthy\) at 1 PM to 308 \(Hazardous\) at 9 PM/);
+    assert.equal(forecastDescription([]), "No forecast available.");
+  });
+
+  it("rounds chart axes up to tidy values", () => {
+    assert.equal(niceAxisMax(80), 100);
+    assert.equal(niceAxisMax(308), 400);
+    assert.equal(niceAxisMax(9999), 500);
+  });
+});
+
+describe("form handling", () => {
+  it("builds a schema-exact, clamped profile from form values", () => {
+    const profile = readProfile({
+      adults: "0",
+      children: "3",
+      commute_mode: "car_petrol",
+      commute_km: "999",
+      mask: "gas-mask",
+      purifiers: "abc",
+      smoking_indoors: "on",
+      incense_or_coils: undefined,
+    });
+    assert.equal(profile.adults, 1);
+    assert.equal(profile.children, 3);
+    assert.equal(profile.commute_mode, "car_petrol");
+    assert.equal(profile.commute_km, 150);
+    assert.equal(profile.mask, "none");
+    assert.equal(profile.purifiers, 0);
+    assert.equal(profile.smoking_indoors, true);
+    assert.equal(profile.incense_or_coils, false);
+    assert.equal(Object.keys(profile).length, 16);
+  });
+
+  it("validates language and location payloads", () => {
+    assert.equal(readLanguage("hi"), "hi");
+    assert.equal(readLanguage("klingon"), "en");
+    assert.deepEqual(
+      locationPayload({ latitude: "28.65", longitude: 77.23, name: "Delhi", country_code: "IN", admin1: "x" }),
+      { latitude: 28.65, longitude: 77.23, name: "Delhi", country_code: "IN" },
+    );
+    assert.deepEqual(locationPayload({ latitude: 1, longitude: 2, country_code: "india" }), {
+      latitude: 1,
+      longitude: 2,
+      name: "Your location",
+    });
+  });
+});
+
+describe("community impact", () => {
+  const impact = { co2_saved_kg_week: 14.4, vehicle_km_avoided_week: 120 };
+
+  it("multiplies one household's savings", () => {
+    const result = communityImpact(impact, "25");
+    assert.equal(result.households, 25);
+    assert.ok(Math.abs(result.co2KgWeek - 360) < 1e-9);
+    assert.ok(Math.abs(result.co2TonnesYear - 18.72) < 1e-9);
+    assert.equal(result.vehicleKmWeek, 3000);
+    assert.equal(communityImpact(null, 0).households, 1);
+  });
+
+  it("describes the result in words", () => {
+    assert.equal(
+      communitySentence(impact, 25),
+      "If 25 households made the same switch, together you would save 360 kg of CO₂ a week " +
+        "(18.7 tonnes a year) and take 3,000 vehicle-km of exhaust off local roads every week.",
+    );
+    assert.match(communitySentence(impact, 1), /^If 1 household made/);
+  });
+});
+
+describe("messages and speech", () => {
+  it("maps API errors to friendly text", () => {
+    assert.match(errorMessage(429, null), /bit fast/);
+    assert.match(errorMessage(422, { detail: [] }), /look invalid/);
+    assert.equal(errorMessage(502, { detail: "Upstream down." }), "Upstream down.");
+    assert.match(errorMessage(500, null), /server had a problem/);
+    assert.equal(errorMessage(404, {}), "Something went wrong (HTTP 404).");
+  });
+
+  it("strips light markdown", () => {
+    assert.equal(plainText("## Tips\n**Stay in** and __rest__ "), "Tips\nStay in and rest");
+    assert.equal(plainText(null), "");
+  });
+
+  it("reads the plan aloud in the right voice", () => {
+    assert.equal(speechLocale("ta"), "ta-IN");
+    assert.equal(speechLocale("zz"), "en-IN");
+    const speech = planSpeech({
+      headline: "**Smoggy** day.",
+      risk_note: "Kids stay in.",
+      daily_routine: [{ time: "7 AM", title: "Shut windows", detail: "Keep smog out." }],
+      indoor_hacks: [{ title: "Run purifier", detail: "Bedroom." }],
+      sustainable_swaps: [],
+      community_action: "Talk to your RWA.",
+    });
+    assert.equal(
+      speech,
+      "Smoggy day. \nKids stay in. \n7 AM: Shut windows. Keep smog out. \nRun purifier. Bedroom. \nTalk to your RWA.",
+    );
+  });
+});

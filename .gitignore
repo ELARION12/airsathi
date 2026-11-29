@@ -1,0 +1,29 @@
+# Secrets - never commit real keys
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Tooling caches & reports
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node (frontend unit tests use only the built-in runner)
+node_modules/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

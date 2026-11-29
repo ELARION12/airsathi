@@ -1,0 +1,12 @@
+{
+  "name": "airsathi-frontend",
+  "private": true,
+  "type": "module",
+  "description": "Dependency-free frontend for AirSathi; tests use the built-in node:test runner.",
+  "scripts": {
+    "test": "node --test tests/js/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

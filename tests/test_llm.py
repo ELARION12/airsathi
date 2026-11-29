@@ -1,0 +1,255 @@
+"""GenAI provider adapters (SDKs replaced by fakes) and provider selection."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+from typing import Any
+
+import anthropic
+import httpx
+import httpx2
+import pytest
+from google.genai import errors as genai_errors
+from pydantic import ValidationError
+
+from app.config import Settings
+from app.schemas import LLMPlan
+from app.services.llm import (
+    CLAUDE_BETAS,
+    PLAN_MAX_TOKENS,
+    AnthropicClient,
+    ChatMessage,
+    GeminiClient,
+    LLMError,
+    _claude_messages,
+    build_llm_client,
+)
+from tests.conftest import make_llm_plan
+
+MESSAGES = [
+    ChatMessage(role="user", content="Is it safe to run today?"),
+    ChatMessage(role="assistant", content="Only between 1 and 3 PM."),
+    ChatMessage(role="user", content="And for my kids?"),
+]
+
+
+class FakeCall:
+    """An async SDK method that records kwargs and returns or raises a preset result."""
+
+    def __init__(self, result: Any = None, error: Exception | None = None) -> None:
+        self.result = result
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def validation_error() -> ValidationError:
+    try:
+        LLMPlan.model_validate({})
+    except ValidationError as exc:
+        return exc
+    raise AssertionError("expected a ValidationError")
+
+
+def claude(parse: FakeCall | None = None, create: FakeCall | None = None) -> AnthropicClient:
+    client = AnthropicClient("test-key", model="claude-opus-5-5", effort="low", timeout=5)
+    closed = FakeCall()
+    client._client = SimpleNamespace(  # type: ignore[assignment]
+        beta=SimpleNamespace(messages=SimpleNamespace(parse=parse, create=create)),
+        close=closed,
+    )
+    return client
+
+
+def gemini(generate: FakeCall) -> GeminiClient:
+    client = GeminiClient("test-key", model="gemini-flash-latest", timeout=5)
+    client._client = SimpleNamespace(  # type: ignore[assignment]
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate), aclose=FakeCall())
+    )
+    return client
+
+
+CONNECTION_ERROR = anthropic.APIConnectionError(
+    request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+)
+GEMINI_ERROR = genai_errors.APIError(503, {"error": {"message": "busy", "status": "UNAVAILABLE"}})
+
+
+# ------------------------------------------------------------------ Claude
+
+
+async def test_claude_plan_uses_structured_output_with_fallbacks() -> None:
+    plan = make_llm_plan()
+    parse = FakeCall(SimpleNamespace(stop_reason="end_turn", parsed_output=plan))
+    assert await claude(parse=parse).generate_plan("system", "prompt") is plan
+    kwargs = parse.calls[0]
+    assert kwargs["model"] == "claude-opus-5-5"
+    assert kwargs["output_format"] is LLMPlan
+    assert kwargs["output_config"] == {"effort": "low"}
+    assert kwargs["max_tokens"] == PLAN_MAX_TOKENS
+    assert kwargs["betas"] == CLAUDE_BETAS
+    assert kwargs["fallbacks"] == "default"
+    assert kwargs["system"] == "system"
+    assert kwargs["messages"] == [{"role": "user", "content": "prompt"}]
+    assert "thinking" not in kwargs and "temperature" not in kwargs
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        SimpleNamespace(stop_reason="refusal", parsed_output=make_llm_plan()),
+        SimpleNamespace(stop_reason="max_tokens", parsed_output=None),
+    ],
+)
+async def test_claude_plan_refusal_or_empty(result: Any) -> None:
+    with pytest.raises(LLMError):
+        await claude(parse=FakeCall(result)).generate_plan("s", "p")
+
+
+@pytest.mark.parametrize("error", [CONNECTION_ERROR, validation_error()])
+async def test_claude_plan_errors_become_llm_errors(error: Exception) -> None:
+    with pytest.raises(LLMError, match="Claude plan request failed"):
+        await claude(parse=FakeCall(error=error)).generate_plan("s", "p")
+
+
+async def test_claude_answer_joins_text_blocks_only() -> None:
+    content = [
+        SimpleNamespace(type="thinking", thinking="hidden reasoning"),
+        SimpleNamespace(type="text", text="Keep the kids in "),
+        SimpleNamespace(type="text", text="until 1 PM. "),
+    ]
+    create = FakeCall(SimpleNamespace(stop_reason="end_turn", content=content))
+    assert await claude(create=create).answer("sys", MESSAGES) == "Keep the kids in until 1 PM."
+    assert [m["role"] for m in create.calls[0]["messages"]] == ["user", "assistant", "user"]
+    assert create.calls[0]["fallbacks"] == "default"
+
+
+@pytest.mark.parametrize(
+    ("result", "error"),
+    [
+        (SimpleNamespace(stop_reason="end_turn", content=[]), None),
+        (
+            SimpleNamespace(
+                stop_reason="refusal", content=[SimpleNamespace(type="text", text="x")]
+            ),
+            None,
+        ),
+        (None, CONNECTION_ERROR),
+    ],
+)
+async def test_claude_answer_failures(result: Any, error: Exception | None) -> None:
+    with pytest.raises(LLMError):
+        await claude(create=FakeCall(result, error)).answer("sys", MESSAGES)
+
+
+async def test_claude_close() -> None:
+    client = claude()
+    await client.aclose()
+    assert len(client._client.close.calls) == 1  # type: ignore[attr-defined]
+
+
+def test_claude_message_conversion() -> None:
+    assert _claude_messages(MESSAGES) == [
+        {"role": "user", "content": "Is it safe to run today?"},
+        {"role": "assistant", "content": "Only between 1 and 3 PM."},
+        {"role": "user", "content": "And for my kids?"},
+    ]
+
+
+# ------------------------------------------------------------------ Gemini
+
+
+async def test_gemini_plan_uses_response_schema() -> None:
+    plan = make_llm_plan()
+    generate = FakeCall(SimpleNamespace(parsed=plan, text=None))
+    assert await gemini(generate).generate_plan("system", "prompt") is plan
+    config = generate.calls[0]["config"]
+    assert config.response_schema is LLMPlan
+    assert config.response_mime_type == "application/json"
+    assert config.system_instruction == "system"
+
+
+async def test_gemini_plan_falls_back_to_parsing_text() -> None:
+    plan = make_llm_plan()
+    generate = FakeCall(SimpleNamespace(parsed=None, text=plan.model_dump_json()))
+    assert await gemini(generate).generate_plan("s", "p") == plan
+
+
+@pytest.mark.parametrize(
+    ("result", "error"),
+    [
+        (SimpleNamespace(parsed=None, text="not json"), None),
+        (SimpleNamespace(parsed=None, text=None), None),
+        (None, GEMINI_ERROR),
+        (None, httpx.ReadTimeout("slow")),
+    ],
+)
+async def test_gemini_plan_failures(result: Any, error: Exception | None) -> None:
+    with pytest.raises(LLMError):
+        await gemini(FakeCall(result, error)).generate_plan("s", "p")
+
+
+async def test_gemini_answer_maps_roles() -> None:
+    generate = FakeCall(SimpleNamespace(text="  Stay in after 8 PM.  "))
+    assert await gemini(generate).answer("sys", MESSAGES) == "Stay in after 8 PM."
+    contents = generate.calls[0]["contents"]
+    assert [c.role for c in contents] == ["user", "model", "user"]
+    assert contents[2].parts[0].text == "And for my kids?"
+
+
+@pytest.mark.parametrize(
+    ("result", "error"), [(SimpleNamespace(text="   "), None), (None, GEMINI_ERROR)]
+)
+async def test_gemini_answer_failures(result: Any, error: Exception | None) -> None:
+    with pytest.raises(LLMError):
+        await gemini(FakeCall(result, error)).answer("sys", MESSAGES)
+
+
+async def test_gemini_close() -> None:
+    client = gemini(FakeCall())
+    await client.aclose()
+    assert len(client._client.aio.aclose.calls) == 1  # type: ignore[attr-defined]
+
+
+# ------------------------------------------------------------------ selection
+
+
+def settings(**values: Any) -> Settings:
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+def test_auto_prefers_claude_then_gemini_then_rules() -> None:
+    both = build_llm_client(settings(anthropic_api_key="a", GEMINI_API_KEY="g"))
+    assert isinstance(both, AnthropicClient) and both.model == "claude-opus-5-5"
+    assert isinstance(build_llm_client(settings(GEMINI_API_KEY="g")), GeminiClient)
+    assert isinstance(build_llm_client(settings(GOOGLE_API_KEY="g")), GeminiClient)
+    assert build_llm_client(settings()) is None
+
+
+def test_explicit_provider_choice() -> None:
+    assert isinstance(
+        build_llm_client(
+            settings(llm_provider="gemini", anthropic_api_key="a", GEMINI_API_KEY="g")
+        ),
+        GeminiClient,
+    )
+    assert build_llm_client(settings(llm_provider="none", anthropic_api_key="a")) is None
+
+
+def test_missing_or_blank_keys_fall_back_to_rules(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        assert build_llm_client(settings(llm_provider="anthropic", GEMINI_API_KEY="g")) is None
+    assert "key is missing" in caplog.text
+    assert build_llm_client(settings(anthropic_api_key="   ")) is None
+
+
+def test_secrets_never_appear_in_settings_repr() -> None:
+    configured = settings(anthropic_api_key="sk-ant-secret-value")
+    assert "sk-ant-secret-value" not in repr(configured)
+    assert "sk-ant-secret-value" not in str(configured.model_dump())

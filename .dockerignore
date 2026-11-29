@@ -1,0 +1,20 @@
+# Keep the build context (and the image) free of secrets, tooling and tests.
+.git
+.github
+.env
+.env.*
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+coverage.xml
+htmlcov
+node_modules
+tests
+*.md
+Dockerfile
+.dockerignore
