@@ -107,7 +107,15 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
                     timeout=settings.http_timeout_seconds,
                 ),
                 planner=PlannerService(air, llm, cache_ttl=settings.plan_cache_ttl_seconds),
-                speech=SpeechService(cache_ttl=settings.plan_cache_ttl_seconds),
+                speech=SpeechService(
+                    cache_ttl=settings.plan_cache_ttl_seconds,
+                    client=client,
+                    gemini_key=(
+                        settings.gemini_api_key.get_secret_value()
+                        if settings.gemini_api_key
+                        else None
+                    ),
+                ),
             )
             try:
                 yield

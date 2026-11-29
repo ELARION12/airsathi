@@ -315,7 +315,8 @@ async function playClip(blob) {
 }
 
 /**
- * Read the plan with the server's voice (eSpeak NG), for browsers with none for its language.
+ * Read the plan with the server's voice (Gemini, or eSpeak NG as a backup), for browsers with none
+ * for its language.
  * The plan goes in parts; the next part is fetched while one plays.
  */
 async function speakOnServer(language) {
@@ -324,7 +325,7 @@ async function speakOnServer(language) {
   showSpeaking();
   setStatus(
     "plan-panel-status",
-    `This browser has no ${languageName(language)} voice, so AirCompass's own voice is reading. It sounds robotic.`,
+    `This browser has no ${languageName(language)} voice, so the server is reading it aloud.`,
   );
   const parts = speechParts(planSpeech(state.plan));
   if (!parts.length) {

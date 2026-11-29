@@ -118,7 +118,7 @@ flowchart LR
     UI -- "POST /api/plan, /api/ask" --> API
     API --> GEO["Place search<br/>OpenStreetMap Nominatim + Photon (India)<br/>+ Open-Meteo geocoding (world)"]
     API --> AQ["Open-Meteo Air Quality<br/>(CAMS forecasts)"]
-    API --> TTS["Read aloud<br/>eSpeak NG (offline, 11 languages)"]
+    API --> TTS["Read aloud<br/>Gemini TTS, eSpeak NG backup"]
     API --> REPORT["Air report<br/>AQI · NAQI · clean/peak windows"]
     REPORT --> IMPACT["Impact engine<br/>exposure + CO₂ model"]
     IMPACT --> PLANNER["Planner"]
@@ -383,8 +383,10 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
   `dir` (Urdu is right-to-left), and
   **read aloud in every one of them**. The app uses the browser's own voice when it has one for
   the plan's language. When it hasn't (desktop Chrome has no Tamil voice, for one), the server
-  reads the plan with [eSpeak NG](https://github.com/espeak-ng/espeak-ng), a free speech engine
-  that runs offline, so the text goes to no other service. The page sends the plan in parts of
+  reads it with Gemini's speech model (`gemini-3.8-flash-tts`), which sends the plan text to
+  Google as the plan request already did. If Gemini fails, runs out of quota or has no key,
+  [eSpeak NG](https://github.com/espeak-ng/espeak-ng), a free offline speech engine, reads it
+  instead. The page sends the plan in parts of
   up to 1,500 characters and fetches the next part while one plays.
 
 ## Run it
@@ -463,7 +465,7 @@ app/
 │   ├── cache.py         #   TTL + LRU cache with in-flight de-duplication
 │   ├── llm.py           #   Claude / Gemini adapters, provider selection
 │   ├── prompts.py       #   grounded, injection-hardened prompts
-│   ├── speech.py        #   read-aloud audio from eSpeak NG (sandboxed, cached)
+│   ├── speech.py        #   read-aloud audio: Gemini TTS, eSpeak NG backup (cached)
 │   └── planner.py       #   data → impact → AI or rules plan
 └── static/              # accessible single-page UI (no build step)
 tests/                   # pytest suite + tests/js (node:test)
@@ -490,9 +492,9 @@ tests/                   # pytest suite + tests/js (node:test)
   in Telangana instead (the page says nothing is spelled exactly that). Searching *Chengalpattu*
   works. Adding `alt_name=Chengalpet` to Chengalpattu in OpenStreetMap would fix it for everyone.
 - **Read-aloud voices.** Browsers often lack Indian voices: in a live check, Chrome on a Linux
-  desktop had only English and Hindi. The server's eSpeak NG voice covers all 11 languages, but
-  it sounds robotic, and a server without eSpeak NG installed (the Docker image has it) can only
-  use the browser's voices.
+  desktop had only English and Hindi. The server reads those with Gemini's speech model, which
+  counts against the Gemini key's quota. When that runs out, eSpeak NG reads instead (the Docker
+  image has it), and it sounds robotic.
 
 ## Credits and licence
 

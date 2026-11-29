@@ -49,5 +49,6 @@ export const api = {
   ask: (payload) => request("/api/ask", { method: "POST", body: payload, timeout: GENAI_TIMEOUT_MS }),
   assumptions: () => request("/api/assumptions"),
   /** WAV audio of `text`, read by the server's voice, as a Blob. */
-  speech: (payload) => request("/api/speech", { method: "POST", body: payload, as: "blob" }),
+  // Gemini can take a while to read a long part aloud.
+  speech: (payload) => request("/api/speech", { method: "POST", body: payload, as: "blob", timeout: GENAI_TIMEOUT_MS }),
 };

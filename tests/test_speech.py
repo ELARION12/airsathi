@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import struct
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.schemas import SPEECH_MAX_CHARS, Language
-from app.services.speech import ESPEAK_VOICES, SpeechError, SpeechService, fix_wav_sizes
+from app.services.speech import (
+    ESPEAK_VOICES,
+    SpeechError,
+    SpeechService,
+    fix_wav_sizes,
+    pcm_to_wav,
+)
 from tests.conftest import ClientFactory
 
 TAMIL = "இன்று காற்று மாசு அதிகம்."
@@ -96,3 +105,42 @@ def test_speech_endpoint_when_the_server_cannot_speak(make_client: ClientFactory
     response = client.post("/api/speech", json={"text": "FAIL", "language": "en"})
     assert response.status_code == 503
     assert response.json() == {"detail": "This server can't read the plan aloud right now."}
+
+
+def gemini_answer(audio: bytes, mime: str) -> dict[str, object]:
+    data = base64.b64encode(audio).decode()
+    return {
+        "candidates": [{"content": {"parts": [{"inlineData": {"mimeType": mime, "data": data}}]}}]
+    }
+
+
+async def test_gemini_reads_first_and_espeak_is_the_backup(fake_espeak: Path) -> None:
+    pcm = bytes(range(256)) * 4
+    sent: list[httpx.Request] = []
+
+    def gemini(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        text = json.loads(request.content)["contents"][0]["parts"][0]["text"]
+        if "QUOTA" in text:
+            return httpx.Response(429, json={"error": {"message": "quota"}})
+        if "WAVE" in text:
+            return httpx.Response(200, json=gemini_answer(pcm_to_wav(pcm, 16_000), "audio/wav"))
+        if "EMPTY" in text:
+            return httpx.Response(200, json=gemini_answer(b"", "audio/L16;rate=24000"))
+        return httpx.Response(200, json=gemini_answer(pcm, "audio/L16;codec=pcm;rate=24000"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gemini)) as client:
+        speech = SpeechService(
+            cache_ttl=60, command=str(fake_espeak), client=client, gemini_key="test-key"
+        )
+        assert speech.available
+        audio = await speech.speak(TAMIL, Language.TA)
+        assert audio == pcm_to_wav(pcm, 24_000)
+        assert sizes(audio) == (len(audio) - 8, len(pcm))
+        assert sent[0].headers["x-goog-api-key"] == "test-key"
+        assert "key" not in str(sent[0].url)
+        assert await speech.speak("WAVE", Language.EN) == pcm_to_wav(pcm, 16_000)
+        # A spent quota or an empty answer: eSpeak NG (the fake) reads instead.
+        for text in ("QUOTA", "EMPTY"):
+            backup = await speech.speak(text, Language.EN)
+            assert sizes(backup)[1] == 2 * len(text)

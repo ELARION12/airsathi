@@ -1,10 +1,11 @@
 """Read-aloud audio for browsers that have no voice for the plan's language.
 
 Browsers speak with the voices of the device, and many have none for Indian languages: Chrome on
-a desktop, for one, has no Tamil voice. For those, the server speaks with eSpeak NG
-(https://github.com/espeak-ng/espeak-ng), a free speech engine that runs offline and has voices
-for English and all ten Indian languages the plan is written in. The text goes to no other
-service.
+a desktop, for one, has no Tamil voice. For those, the server speaks. When a Gemini key is set it
+asks Gemini's speech model, which reads every plan language naturally; the plan text goes to
+Google, as the plan request already did. If Gemini fails or runs out of quota, or no key is set,
+eSpeak NG (https://github.com/espeak-ng/espeak-ng) reads it instead: a free speech engine that
+runs offline and has voices for English and all ten Indian languages the plan is written in.
 
 eSpeak NG runs as a separate program. The text goes in on stdin, never as an argument and with
 markup off, so it can't pass options or commands. Runs are limited in length, time and number
@@ -14,13 +15,28 @@ at once, and their audio is cached.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import logging
+import re
 import shutil
 import struct
 from asyncio.subprocess import DEVNULL, PIPE
 
+import httpx
+
 from app.schemas import Language
 from app.services.cache import TTLCache
+
+logger = logging.getLogger(__name__)
+
+GEMINI_TTS_MODEL = "gemini-3.8-flash-tts"
+GEMINI_TTS_URL = (
+    f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
+)
+GEMINI_VOICE = "Kore"  # a clear, even voice; the model picks up the language from the text
+GEMINI_TIMEOUT_SECONDS = 60.0
+GEMINI_SAMPLE_RATE = 24_000  # Gemini's raw speech: 16-bit mono PCM at this rate
 
 ESPEAK = "espeak-ng"
 ESPEAK_VOICES: dict[Language, str] = {
@@ -43,7 +59,7 @@ CACHED_CLIPS = 8  # audio takes about 2.6 MB per minute of speech
 
 
 class SpeechError(Exception):
-    """The server could not produce speech (eSpeak NG missing, failed or too slow)."""
+    """The server could not produce speech (no engine, or it failed or was too slow)."""
 
 
 def fix_wav_sizes(audio: bytes) -> bytes:
@@ -53,14 +69,24 @@ def fix_wav_sizes(audio: bytes) -> bytes:
     than it has.
     """
     if len(audio) < 12 or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
-        raise SpeechError("eSpeak NG did not produce a WAV file")
+        raise SpeechError("the audio is not a WAV file")
     data = audio.find(b"data", 12)
     if data < 0 or data + 8 > len(audio):
-        raise SpeechError("eSpeak NG produced a WAV file without audio")
+        raise SpeechError("the WAV file has no audio")
     fixed = bytearray(audio)
     fixed[4:8] = struct.pack("<I", len(audio) - 8)
     fixed[data + 4 : data + 8] = struct.pack("<I", len(audio) - data - 8)
     return bytes(fixed)
+
+
+def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
+    """Wrap 16-bit mono PCM, as Gemini's speech models return it, in a WAV header."""
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        *(b"RIFF", 36 + len(pcm), b"WAVE", b"fmt ", 16, 1, 1, rate, rate * 2, 2, 16),
+        *(b"data", len(pcm)),
+    )
+    return header + pcm
 
 
 class SpeechService:
@@ -70,9 +96,12 @@ class SpeechService:
         cache_ttl: int,
         command: str = ESPEAK,
         timeout: float = TIMEOUT_SECONDS,
+        client: httpx.AsyncClient | None = None,
+        gemini_key: str | None = None,
     ) -> None:
         self._program = shutil.which(command)
         self._timeout = timeout
+        self._gemini = (client, gemini_key) if client is not None and gemini_key else None
         self._slots = asyncio.Semaphore(MAX_AT_ONCE)
         self._cache: TTLCache[tuple[Language, str], bytes] = TTLCache(
             cache_ttl, max_entries=CACHED_CLIPS
@@ -80,7 +109,7 @@ class SpeechService:
 
     @property
     def available(self) -> bool:
-        return self._program is not None
+        return self._gemini is not None or self._program is not None
 
     async def speak(self, text: str, language: Language) -> bytes:
         """WAV audio of ``text`` read in ``language``."""
@@ -90,6 +119,41 @@ class SpeechService:
         )
 
     async def _synthesise(self, text: str, language: Language) -> bytes:
+        if self._gemini is not None:
+            try:
+                return await self._gemini_speech(*self._gemini, text)
+            except (httpx.HTTPError, SpeechError, LookupError, TypeError, ValueError) as error:
+                # A spent quota or a slow answer shouldn't silence the plan: eSpeak NG reads it.
+                logger.warning("Gemini speech failed, using eSpeak NG: %s", type(error).__name__)
+        return await self._espeak(text, language)
+
+    async def _gemini_speech(self, client: httpx.AsyncClient, key: str, text: str) -> bytes:
+        body = {
+            "contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}
+                },
+            },
+        }
+        response = await client.post(
+            GEMINI_TTS_URL,
+            json=body,
+            headers={"x-goog-api-key": key},  # in a header, so it never appears in a URL or log
+            timeout=GEMINI_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        inline = response.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+        audio = base64.b64decode(inline["data"], validate=True)
+        if audio[:4] == b"RIFF":
+            return fix_wav_sizes(audio)
+        if not audio:
+            raise SpeechError("Gemini returned no audio")
+        rate = re.search(r"rate=(\d+)", str(inline.get("mimeType", "")))
+        return pcm_to_wav(audio, int(rate[1]) if rate else GEMINI_SAMPLE_RATE)
+
+    async def _espeak(self, text: str, language: Language) -> bytes:
         if self._program is None:
             raise SpeechError("eSpeak NG is not installed")
         args = ("-v", ESPEAK_VOICES[language], "-s", str(WORDS_PER_MINUTE), "-b", "1")
