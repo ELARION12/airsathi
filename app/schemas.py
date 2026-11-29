@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from app.textutil import clean_text
 
@@ -220,6 +221,7 @@ class AskRequest(StrictModel):
 
 
 PlaceKind = Literal["state", "district", "sub-district", "city", "town", "village", "area", "place"]
+PlaceMatch = Literal["name", "other-name", "spelling"]
 
 
 class Place(BaseModel):
@@ -235,6 +237,16 @@ class Place(BaseModel):
     )
     country: str | None = None
     country_code: str | None = None
+    match: PlaceMatch | None = Field(
+        default=None,
+        description=(
+            "How a search result matched: by its name (in any common spelling), by another of "
+            "its names such as an old one, or as the closest spelling to a name that was not "
+            "found. Not set when nothing was close, nor for reverse lookups."
+        ),
+    )
+    # Old, alternative and official names, used only to match searches; never sent out.
+    aliases: SkipJsonSchema[tuple[str, ...]] = Field(default=(), exclude=True, repr=False)
 
 
 class HourlyPoint(BaseModel):

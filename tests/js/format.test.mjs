@@ -17,6 +17,7 @@ import {
   niceAxisMax,
   pickVoice,
   placeKindName,
+  searchSummary,
   plainText,
   planSpeech,
   readLanguage,
@@ -154,6 +155,22 @@ describe("form handling", () => {
     assert.equal(placeKindName({ kind: "state", country_code: "US" }), "State");
     assert.equal(placeKindName({ kind: "sub-district" }), "Sub-district");
     assert.equal(placeKindName({ kind: "place" }), "");
+  });
+
+  it("says when results only resemble what was typed", () => {
+    const named = { match: "name" };
+    const spelled = { match: "spelling" };
+    assert.deepEqual(searchSummary([named], "Pune"), { text: "1 place found. Choose yours.", tone: "info" });
+    assert.equal(searchSummary([named, { match: "other-name" }], "x").text, "2 places found. Choose yours.");
+    assert.equal(
+      searchSummary([named, spelled], "vadodra").text,
+      "2 places found, including similar spellings. Choose yours.",
+    );
+    assert.equal(
+      searchSummary([spelled, { match: null }], "mannarkudi").text,
+      "Nothing is spelled exactly “mannarkudi”. Here are the closest matches: choose the one you meant.",
+    );
+    assert.equal(searchSummary([], "zzz").tone, "error");
   });
 });
 

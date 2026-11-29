@@ -55,11 +55,13 @@ def test_openapi_published_but_no_docs_ui(client: TestClient) -> None:
 
 def test_geocode(client: TestClient) -> None:
     places = client.get("/api/geocode", params={"q": "Delhi"}).json()
-    assert [(p["label"], p["kind"]) for p in places[:2]] == [
-        ("Chengalpattu district, Tamil Nadu, India", "district"),
-        ("Delhi, National Capital Territory of Delhi, India", "place"),
+    # Only places called Delhi; the two services' Indian Delhi appears once.
+    assert [(p["label"], p["kind"], p["match"]) for p in places] == [
+        ("Delhi, India", "city", "name"),
+        ("Delhi, New York", "place", "name"),
     ]
-    assert places[0]["admin1"] == "Tamil Nadu"
+    assert places[0]["admin1"] == "Delhi"
+    assert "aliases" not in places[0]  # other names are used for matching, never sent
     assert client.get("/api/geocode", params={"q": "D"}).status_code == 422
     assert client.get("/api/geocode", params={"q": "x" * 101}).status_code == 422
     assert client.get("/api/geocode", params={"q": "\x00\x00"}).json() == []

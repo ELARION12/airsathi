@@ -122,6 +122,101 @@ NOMINATIM_SEARCH_PAYLOAD: list[dict[str, Any]] = [
     {"lat": "bad", "lon": "1", "category": "place", "type": "village", "name": "Broken"},
 ]
 
+MANNARGUDI_TALUK: dict[str, Any] = {
+    "osm_type": "relation",
+    "osm_id": 10319527,
+    "lat": "10.5904",
+    "lon": "79.4506",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "county",
+    "name": "Mannargudi",
+    "address": {
+        "county": "Mannargudi",
+        "state_district": "Thiruvarur",
+        "state": "Tamil Nadu",
+        "country": "India",
+        "country_code": "in",
+    },
+}
+MANNARGUDI_TOWN: dict[str, Any] = {
+    **MANNARGUDI_TALUK,
+    "osm_type": "node",
+    "osm_id": 1639051840,
+    "lat": "10.6673",
+    "lon": "79.4444",
+    "category": "place",
+    "type": "town",
+    "addresstype": "town",
+    "namedetails": {"name": "Mannargudi", "name:ta": "மன்னார்குடி"},
+    "address": {**MANNARGUDI_TALUK["address"], "town": "Mannargudi"},
+}
+# Photon's answer for a misspelling, and Nominatim's details of the places it found.
+PHOTON_PAYLOAD: dict[str, Any] = {
+    "features": [
+        {
+            "properties": {
+                "osm_type": "R",
+                "osm_id": 10319527,
+                "osm_key": "boundary",
+                "osm_value": "administrative",
+                "name": "Mannargudi",
+                "countrycode": "IN",
+            }
+        },
+        {
+            "properties": {
+                "osm_type": "W",
+                "osm_id": 5,
+                "osm_key": "landuse",
+                "osm_value": "residential",
+                "name": "Mannargudi Nagar",
+                "countrycode": "IN",
+            }
+        },
+        {
+            "properties": {
+                "osm_type": "N",
+                "osm_id": 1639051840,
+                "osm_key": "place",
+                "osm_value": "town",
+                "name": "Mannargudi",
+                "countrycode": "IN",
+            }
+        },
+        {
+            "properties": {
+                "osm_type": "N",
+                "osm_id": 7,
+                "osm_key": "place",
+                "osm_value": "town",
+                "name": "Mannar",
+                "countrycode": "LK",
+            }
+        },
+        {  # the same place twice
+            "properties": {
+                "osm_type": "N",
+                "osm_id": 1639051840,
+                "osm_key": "place",
+                "osm_value": "town",
+                "countrycode": "IN",
+            }
+        },
+        {
+            "properties": {
+                "osm_type": "X",
+                "osm_id": "bad",
+                "osm_key": "place",
+                "osm_value": "town",
+                "countrycode": "IN",
+            }
+        },
+        "not a feature",
+    ]
+}
+NOMINATIM_LOOKUP_PAYLOAD: list[Any] = [MANNARGUDI_TOWN, MANNARGUDI_TALUK, "junk"]
+
 NOMINATIM_REVERSE_PAYLOAD: dict[str, Any] = {
     "lat": "12.9254",
     "lon": "80.0991",
@@ -268,16 +363,19 @@ def failing_llm() -> FakeLLM:
 
 
 class Upstream:
-    """httpx MockTransport handler imitating the Open-Meteo and Nominatim APIs."""
+    """httpx MockTransport handler imitating the Open-Meteo, Nominatim and Photon APIs."""
 
     def __init__(self) -> None:
         self.air_payload: Any = make_payload()
         self.geocode_payload: Any = GEOCODE_PAYLOAD
         self.nominatim_search_payload: Any = NOMINATIM_SEARCH_PAYLOAD
         self.nominatim_reverse_payload: Any = NOMINATIM_REVERSE_PAYLOAD
+        self.nominatim_lookup_payload: Any = NOMINATIM_LOOKUP_PAYLOAD
+        self.photon_payload: Any = {"features": []}  # by default, no close spellings
         self.air_status = 200
         self.geocode_status = 200
         self.nominatim_status = 200
+        self.photon_status = 200
         self.requests: list[httpx.Request] = []
         self.times: list[float] = []
 
@@ -289,13 +387,15 @@ class Upstream:
             return httpx.Response(self.air_status, json=self.air_payload)
         if host == "geocoding-api.open-meteo.com":
             return httpx.Response(self.geocode_status, json=self.geocode_payload)
-        if host == "nominatim.openstreetmap.org" and path in ("/search", "/reverse"):
-            payload = (
-                self.nominatim_search_payload
-                if path == "/search"
-                else self.nominatim_reverse_payload
-            )
+        if host == "nominatim.openstreetmap.org" and path in ("/search", "/reverse", "/lookup"):
+            payload = {
+                "/search": self.nominatim_search_payload,
+                "/reverse": self.nominatim_reverse_payload,
+                "/lookup": self.nominatim_lookup_payload,
+            }[path]
             return httpx.Response(self.nominatim_status, json=payload)
+        if host == "photon.komoot.io" and path == "/api/":
+            return httpx.Response(self.photon_status, json=self.photon_payload)
         return httpx.Response(404)
 
     def count(self, host: str) -> int:

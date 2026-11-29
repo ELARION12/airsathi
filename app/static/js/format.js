@@ -154,7 +154,6 @@ export function readLanguage(value) {
   return choice(value, LANGUAGES, "en");
 }
 
-/** Only the fields the API's Location model accepts. */
 const PLACE_KINDS = {
   state: "State",
   district: "District",
@@ -177,6 +176,24 @@ export function shortPlaceName(place) {
   return parts.slice(0, 2).join(", ") || "Your location";
 }
 
+/**
+ * The status line after a search. Results that only resemble the query (the server marks how
+ * each one matched) are introduced as the closest matches, so nobody mistakes them for the name.
+ */
+export function searchSummary(places, query) {
+  const count = places.length;
+  if (!count) {
+    return { text: "No places found. Check the spelling, or try the district or a nearby town.", tone: "error" };
+  }
+  const asTyped = places.filter((place) => place.match === "name" || place.match === "other-name").length;
+  if (!asTyped) {
+    return { text: `Nothing is spelled exactly “${query}”. Here are the closest matches: choose the one you meant.`, tone: "info" };
+  }
+  const found = `${count} place${count > 1 ? "s" : ""} found`;
+  return { text: asTyped < count ? `${found}, including similar spellings. Choose yours.` : `${found}. Choose yours.`, tone: "info" };
+}
+
+/** Only the fields the API's Location model accepts. */
 export function locationPayload(place) {
   const payload = {
     latitude: Number(place.latitude),

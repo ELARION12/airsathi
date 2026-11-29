@@ -62,7 +62,7 @@ and the CPCB *Sameer* app.
 | **Low-emission daily routines** | A time-stamped, chronological routine: when to keep windows shut, when to mask up, when to exercise, when to ventilate, when to stay in, how to sleep in clean air. |
 | **Indoor air-quality hacks** | Bedroom HEPA purifier or a low-cost DIY box-fan filter, sealing gaps, wet cleaning, and removing indoor sources: smoking, incense or mosquito coils, solid-fuel cooking and heating. |
 | **Sustainable alternatives** | Commute switches (metro, cycling for short trips when the air allows), carpooling, trip chaining and no idling, clean cooking and heating, never burning leaves or rubbish. |
-| Tailored to their **location** | Place search that covers every Indian state and union territory, district and sub-district (tehsil, taluk, mandal, block) down to towns and villages, and understands common spellings and old names (*Madhurai*, *Bangalore*, *Gurgaon*). Or *Use my current location*, which waits for a precise fix and names the neighbourhood. Times are in the local time zone. Indian users get NAQI and a community step that uses the CPCB *Sameer* app and their RWA. |
+| Tailored to their **location** | Place search that covers every Indian state and union territory, district and sub-district (tehsil, taluk, mandal, block) down to towns and villages, and understands common spellings, old names and typos (*Madhurai*, *Bombay*, *Banglore*, *Mannarkudi*), each place listed once. Or *Use my current location*, which waits for a precise fix and names the neighbourhood. Times are in the local time zone. Indian users get NAQI and a community step that uses the CPCB *Sameer* app and their RWA. |
 | Tailored to their **lifestyle** | Household make-up (children, seniors, asthma/COPD/heart disease, pregnancy), commute mode, distance and days, mask, exercise time, cooking fuel, heating, purifiers, smoking and incense. |
 | **Clearly explaining the direct impact of their choices** | Each action shows a badge such as *"−16% daily PM2.5 dose · ≈0.9 fewer cigarettes/day"* or *"−14.4 kg CO₂/week"*, plus a plain-words *"Why it matters"*. A before/after dose meter shows the effect of the whole plan, a table lists every action assessed, and the methodology lists every constant with its source. |
 | For **families and communities** | 11 Indian languages, read-aloud and print, a follow-up chat, and a *"Do it together"* slider that multiplies one household's savings across the neighbourhood. |
@@ -116,7 +116,7 @@ rules are unit-tested in `tests/test_impact.py` and `tests/test_rules_plan.py`.
 flowchart LR
     UI["Browser UI<br/>(vanilla JS, no build step)"] -- "GET /api/geocode, /api/reverse, /api/air" --> API["FastAPI<br/>+ security middleware"]
     UI -- "POST /api/plan, /api/ask" --> API
-    API --> GEO["Place search<br/>OpenStreetMap Nominatim (India)<br/>+ Open-Meteo geocoding (world)"]
+    API --> GEO["Place search<br/>OpenStreetMap Nominatim + Photon (India)<br/>+ Open-Meteo geocoding (world)"]
     API --> AQ["Open-Meteo Air Quality<br/>(CAMS forecasts)"]
     API --> REPORT["Air report<br/>AQI · NAQI · clean/peak windows"]
     REPORT --> IMPACT["Impact engine<br/>exposure + CO₂ model"]
@@ -127,20 +127,47 @@ flowchart LR
 ```
 
 **Finding the place.** India has 36 states and union territories, about 780 districts and
-thousands of sub-districts, and many districts are only a few years old. A single gazetteer
-misses some of them, so a search asks two free services at once and merges their answers:
+thousands of sub-districts, and many districts are only a few years old. One name is spelled
+many ways, and people make typos. A search follows five fixed rules, which are also written in
+[`geocoding.py`](app/services/geocoding.py) and each covered by tests:
 
-- **OpenStreetMap's Nominatim**, limited to India, knows every administrative level: states,
-  districts (including recent ones such as Balotra, 2023) and sub-districts, as well as cities,
-  villages and neighbourhoods. It also knows old names, so *Bangalore* finds Bengaluru.
-- **Open-Meteo's geocoder** (GeoNames data) covers towns worldwide, ranked by population.
+1. **Ask two free services at once.** **OpenStreetMap's Nominatim**, limited to India, knows
+   every administrative level: states, districts (including recent ones such as Balotra, 2023)
+   and sub-districts (tehsil, taluk, mandal, block), as well as cities, villages and
+   neighbourhoods, with their old and other names. **Open-Meteo's geocoder** (GeoNames data)
+   covers towns worldwide. Either service can fail without breaking search.
+2. **Compare spellings, not letters.** Names are compared by a spelling key that common
+   romanisations share. Case and accents are ignored; *ee* reads as *i* and *oo* as *u*; an *h*
+   after a consonant is dropped (*th* = *t*); *g* = *k*, *d* = *t*, *b* = *p*, *w* = *v* and
+   *z* = *j*; and a doubled letter counts once. So *Thiruvarur* = *Tiruvarur*, *Mannarkudi* =
+   *Mannargudi* and *tamilnadu* = *Tamil Nadu*. A query may add where the place is
+   (*mannargudi tamil nadu*).
+3. **Retry when the name isn't found.** If no town or larger place has the name, the search
+   tries the plainer spelling that maps use (*Madhurai* → Madurai, *Tirupathi* → Tirupati). If
+   there is still none, the name is probably misspelled, so it asks **Photon**, a typo-tolerant
+   search over the same OpenStreetMap data.
+4. **Keep what was meant.** Places whose name, or one of their other names, has the query's
+   spelling key are kept. If none of them is a town or larger, the closest spellings are added,
+   first: at most one letter off for every four letters typed (a letter added, dropped or
+   changed, or two swapped), towns and larger places before villages, and the fewest letters
+   off. The page then says *"Nothing is spelled exactly “banglore”. Here are the closest
+   matches"*, and shows the other name that matched, as in *Bengaluru (Bangalore)*. If nothing
+   is that close, everything the services found is listed.
+5. **List each place once.** A place both services know appears once, with Nominatim's district
+   and sub-district. A town and the taluk or district named after it, within 25 km of each other,
+   appear as the town, since the air data cannot tell them apart.
 
-Results alternate between the two. A place listed by both appears once, but Pune city and Pune
-district are both kept. Each result is tagged *State / UT*, *District*, *Sub-district*, *City*,
-*Town*, *Village* or *Area*, and labelled with the areas it sits in, such as *"Haveli, Pune
-district, Maharashtra, India"*. If no result has the name as typed, the search tries once more
-with the plainer spelling that maps use, so *Madhurai* finds Madurai and *Tirupathi* finds
-Tirupati. Either service can fail without breaking search.
+Each result is tagged *State / UT*, *District*, *Sub-district*, *City*, *Town*, *Village* or
+*Area*, and labelled with the areas it sits in, such as *"Haveli, Pune district, Maharashtra,
+India"*. Checked live against the real services on 29 November 2026:
+
+| Typed | Listed first |
+|---|---|
+| *mannargudi*, *mannarkudi*, *manargudi*, *mannargudi tamilnadu* | Mannargudi, Thiruvarur district (town and taluk, once), then the village of that name in Cuddalore district |
+| *tamilnadu*, *karnatka*, *west bengol* | Tamil Nadu, Karnataka, West Bengal |
+| *banglore*, *bombay*, *ooty*, *trichy*, *mayavaram* | Bengaluru (Bangalore), Mumbai (Bombay), Udhagamandalam (Ooty), Tiruchirappalli (Trichy), Mayiladuthurai (Mayavaram) |
+| *gurugaon*, *vadodra* | Gurugram (Gurgaon) and Vadodara, before the hamlets that really have those names |
+| *tirupathi*, *madurei*, *coimbatur*, *hydrabad*, *vishakapatnam*, *kolkatta*, *chenai* | Tirupati, Madurai, Coimbatore, Hyderabad, Visakhapatnam, Kolkata, Chennai |
 
 **Use my current location** asks the device for a fresh, high-accuracy fix. It watches for up to
 four seconds after the first answer and keeps the most precise one, because browsers often answer
@@ -274,7 +301,7 @@ out.
 | HTTP hardening | Strict **CSP** with no inline script or style, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, a locked-down `Permissions-Policy` (only geolocation, same-origin), COOP/CORP, **HSTS** in production, and `Cache-Control: no-store` on the API. |
 | Abuse limits | Per-client sliding-window **rate limits**: 60/min overall and 8/min for GenAI endpoints, with `Retry-After`. A **16 KB body cap** also applies to streamed bodies. `TrustedHost` validates the Host header. |
 | XSS | The UI builds the DOM with `textContent` and `createElement` only. A test fails the build if `innerHTML`, `eval` or similar appear. |
-| Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any air-quality call, and to about 100 m before *Use my current location* asks OpenStreetMap to name the area. |
+| Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any air-quality call, and to about 100 m before *Use my current location* asks OpenStreetMap to name the area. **Logs never hold searches or coordinates**: access-log lines lose their query string, and upstream request URLs are not logged. |
 | Supply chain | Dependencies are pinned, and `pip-audit` checks them for known vulnerabilities on every CI run. The container runs as a non-root user without a server banner. |
 
 See [SECURITY.md](SECURITY.md) for reporting.
@@ -284,7 +311,9 @@ See [SECURITY.md](SECURITY.md) for reporting.
 - **Caching at every layer.**
   - Air data: 15 min per ~1 km cell.
   - Place search and reverse lookups: 24 h. Nominatim is called at most once a second, as its
-    usage policy asks. When it is busier than that, Open-Meteo answers alone.
+    usage policy asks. When it is busier than that, Open-Meteo answers alone. Photon is asked
+    only for names that were not found, and only when a Nominatim lookup can follow, which keeps
+    it at the same pace.
   - Plans: 30 min, keyed by location cell, household, language and observation time.
 - **In-flight de-duplication.** N identical concurrent requests trigger exactly one upstream or
   LLM call. This is tested.
@@ -299,18 +328,20 @@ See [SECURITY.md](SECURITY.md) for reporting.
 
 ### Testing
 
-- **234 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
+- **259 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
   network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
   fakes that record their calls. The real Claude and Gemini SDKs are also exercised offline,
   against a local port with nothing listening, to prove a provider outage falls back to rules.
-- **27 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
-  window labels, the community calculator, speech text, the choice of voice, place labels, and
-  the location logic, which is driven by a fake device and hand-cranked timers.
+- **28 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
+  window labels, the community calculator, speech text, the choice of voice, place labels, the
+  search message, and the location logic, which is driven by a fake device and hand-cranked
+  timers.
 - **Coverage spans every layer.**
   - Domain: AQI breakpoints, NAQI, windows and the impact physics.
   - Services: caching and de-duplication, upstream errors, and the Claude and Gemini adapters.
-  - Place search: both services' formats, labels, merging, the spelling retry, one service
-    failing, and Nominatim's once-a-second limit.
+  - Place search: all three services' formats, labels, the spelling key and letter limit,
+    which close spellings are kept and in what order, the retry and Photon fallback, listing a
+    town and its namesake taluk once, one service failing, and Nominatim's once-a-second limit.
   - Prompts and planner: prompt-injection containment, and the merging and fallbacks.
   - HTTP stack: validation, rate limits, body limits, host checks and headers.
   - UI: static accessibility and XSS checks.
@@ -415,7 +446,7 @@ app/
 │   └── rules_plan.py    #   deterministic plan and answers
 ├── services/            # I/O and orchestration
 │   ├── air_quality.py   #   Open-Meteo air quality (cached)
-│   ├── geocoding.py     #   place search + reverse lookup (Nominatim + Open-Meteo, cached)
+│   ├── geocoding.py     #   place search + reverse lookup (Nominatim, Open-Meteo, Photon; cached)
 │   ├── cache.py         #   TTL + LRU cache with in-flight de-duplication
 │   ├── llm.py           #   Claude / Gemini adapters, provider selection
 │   ├── prompts.py       #   grounded, injection-hardened prompts
@@ -437,8 +468,13 @@ tests/                   # pytest suite + tests/js (node:test)
 - **Device location.** Precision depends on the device. Phones with GPS place you within
   metres; desktops use Wi-Fi or IP and can be kilometres off. The app reports the precision and
   warns when it is rough, so people can search instead.
-- **Place-search capacity.** The public Nominatim server allows about one request a second. A
-  busy deployment should run its own Nominatim or use a commercial geocoder.
+- **Place-search capacity.** The public Nominatim server allows about one request a second, and
+  Photon's public server asks for fair use. A busy deployment should run its own Nominatim and
+  Photon or use a commercial geocoder.
+- **Names no map knows.** Close spellings can only come from names the services know.
+  *Chengalpet*, an everyday name for Chengalpattu, is in none of them, so it suggests Chintalpet
+  in Telangana instead (the page says nothing is spelled exactly that). Searching *Chengalpattu*
+  works. Adding `alt_name=Chengalpet` to Chengalpattu in OpenStreetMap would fix it for everyone.
 - **Read-aloud voices.** Read aloud can only use the voices the browser has. In a live check,
   Chrome on a Linux desktop offered online English and Hindi voices only, so there it needs the
   internet and can't read the other nine languages.
@@ -447,6 +483,7 @@ tests/                   # pytest suite + tests/js (node:test)
 
 Air quality data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) and is based on
 Copernicus Atmosphere Monitoring Service forecasts. Place names are © [OpenStreetMap
-contributors](https://www.openstreetmap.org/copyright) (ODbL), via Nominatim, and from
+contributors](https://www.openstreetmap.org/copyright) (ODbL), via Nominatim and komoot's
+[Photon](https://photon.komoot.io/), and from
 [GeoNames](https://www.geonames.org/) (CC BY 4.0), via Open-Meteo. The code is released under the
 [MIT licence](LICENSE).

@@ -8,6 +8,7 @@ import {
   planSpeech,
   readLanguage,
   readProfile,
+  searchSummary,
   speechLocale,
 } from "./format.js";
 import { ROUGH_METERS, accuracyText, bestPosition, locationErrorMessage, roundPoint } from "./geo.js";
@@ -104,13 +105,8 @@ async function searchPlaces(event) {
   try {
     const places = await api.geocode(query);
     const first = renderPlaces(places, selectPlace);
-    setStatus(
-      "location-status",
-      places.length
-        ? `${places.length} place${places.length > 1 ? "s" : ""} found. Choose yours.`
-        : "No places found. Check the spelling, or try the district or a nearby town.",
-      places.length ? "info" : "error",
-    );
+    const summary = searchSummary(places, query);
+    setStatus("location-status", summary.text, summary.tone);
     first?.focus();
   } catch (error) {
     setStatus("location-status", error.message, "error");
