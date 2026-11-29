@@ -22,4 +22,4 @@ Only the latest commit on `main` receives security fixes.
 | Clickjacking and data leaks | `frame-ancestors 'none'`, `X-Frame-Options: DENY`, COOP/CORP same-origin, a restrictive `Permissions-Policy` and `Referrer-Policy`, and `Cache-Control: no-store` on API responses. |
 | Abuse and cost attacks | Per-client sliding-window rate limits (tighter for GenAI endpoints), a request body cap (including chunked uploads), Host header validation, and upstream and LLM timeouts. |
 | Privacy | No accounts, cookies or third-party scripts. The household profile stays in the browser, and coordinates are rounded to about 1 km before any upstream request. |
-| Supply chain | Pinned dependencies, `pip-audit` in CI, Dependabot updates, and a non-root container. |
+| Supply chain | Pinned dependencies, a `pip-audit` vulnerability scan on every CI run, and a non-root container. |

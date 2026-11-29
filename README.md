@@ -151,7 +151,7 @@ one is folded into the plan total.
 | Abuse limits | Per-client sliding-window **rate limits**: 60/min overall and 8/min for GenAI endpoints, with `Retry-After`. A **16 KB body cap** also applies to streamed bodies. `TrustedHost` validates the Host header. |
 | XSS | The UI builds the DOM with `textContent` and `createElement` only. A test fails the build if `innerHTML`, `eval` or similar appear. |
 | Privacy | No accounts, cookies, analytics or third-party scripts and fonts. The household profile stays in the browser's `localStorage`. Coordinates are rounded to about 1 km before any upstream call. |
-| Supply chain | Dependencies are pinned. `pip-audit` runs in CI and Dependabot watches pip, Actions and Docker. The container runs as a non-root user without a server banner. |
+| Supply chain | Dependencies are pinned, and `pip-audit` checks them for known vulnerabilities on every CI run. The container runs as a non-root user without a server banner. |
 
 See [SECURITY.md](SECURITY.md) for reporting.
 
