@@ -389,8 +389,9 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
   Google as the plan request already did. If Gemini fails, runs out of quota or has no key,
   [eSpeak NG](https://github.com/espeak-ng/espeak-ng), a free offline speech engine, reads it
   instead. The page fetches the first part (a sentence or two, up to 200 characters) as soon as
-  the plan appears, so Read aloud starts at once; the rest goes in parts of up to 1,500
-  characters, each fetched while the one before plays.
+  the plan appears, so Read aloud starts at once. Each later part is fetched while the one
+  before plays, and is at most twice as long as that one (and at most 1,500 characters), so it
+  is ready about when that one ends.
 
 ## Run it
 

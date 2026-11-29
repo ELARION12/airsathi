@@ -257,8 +257,11 @@ export function speechParts(text, max = SPEECH_MAX_CHARS, first = max) {
     if (current) parts.push(current);
     current = "";
   };
-  // A short first part starts the speech sooner; the rest is fetched while it plays.
-  const limit = () => (parts.length ? max : first);
+  // A short first part starts the speech sooner. Each later part is fetched while the one before
+  // plays, and making speech takes about a third of its playing time plus a few seconds, so a
+  // part at most twice as long as the one before is ready about when that one ends.
+  const limit = () =>
+    parts.length ? Math.min(max, Math.max(first, 2 * parts[parts.length - 1].length)) : first;
   for (let piece of pieces) {
     if (current && current.length + 1 + piece.length > limit()) flush();
     while (piece.length > limit()) {

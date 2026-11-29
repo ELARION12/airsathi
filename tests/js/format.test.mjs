@@ -278,12 +278,26 @@ describe("speechParts", () => {
 });
 
 describe("speechParts with a short first part", () => {
-  it("keeps the first part short and packs the rest up to the limit", () => {
-    assert.deepEqual(speechParts("One two. Three four. Five six.", 100, 12), ["One two.", "Three four. Five six."]);
+  it("keeps the first part short and packs the rest, each up to twice the part before", () => {
+    assert.deepEqual(speechParts("One two. Three four. Five six. Seven eight.", 100, 12), [
+      "One two.",
+      "Three four.",
+      "Five six. Seven eight.",
+    ]);
     const parts = speechParts("word ".repeat(200), 300, 50);
     assert.ok(parts[0].length <= 50);
     assert.ok(parts.slice(1).every((part) => part.length <= 300));
     assert.equal(parts.join(" ").split(/\s+/).filter((w) => w.startsWith("word")).length, 200);
+  });
+
+  it("lets each later part be up to twice as long as the one before, up to the limit", () => {
+    const text = "Air. ".repeat(600); // 3,000 characters in 4-character sentences
+    const parts = speechParts(text, 1000, 50);
+    assert.deepEqual(
+      parts.map((part) => part.length),
+      [49, 94, 184, 364, 724, 999, 579],
+    );
+    assert.equal(parts.join(" "), text.trim());
   });
 });
 
