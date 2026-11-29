@@ -38,6 +38,7 @@ from app.schemas import (
     Point,
 )
 from app.security import (
+    HIDE_QUERY_STRINGS,
     BodySizeLimitMiddleware,
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
@@ -74,6 +75,10 @@ def create_app(settings: Settings | None = None, *, services: Services | None = 
     logging.basicConfig(
         level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    # Keep searches and coordinates out of the logs: uvicorn logs the URL of every request and
+    # httpx the URL of every upstream call, query string included.
+    logging.getLogger("uvicorn.access").addFilter(HIDE_QUERY_STRINGS)  # added once, however often
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

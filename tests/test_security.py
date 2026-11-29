@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import pytest
 
+from app.config import Settings
+from app.main import create_app
 from app.security import (
+    HIDE_QUERY_STRINGS,
     BodySizeLimitMiddleware,
+    HideQueryStrings,
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
     SlidingWindowRateLimiter,
@@ -119,3 +124,29 @@ async def test_body_limit_rejects_bad_content_length() -> None:
 )
 async def test_non_http_scopes_pass_through(middleware: Any) -> None:
     assert await call(middleware, {"type": "lifespan", "path": "/api/air"}) == []
+
+
+def test_access_logs_leave_out_searches_and_coordinates() -> None:
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',  # uvicorn's access-log format
+        ("203.0.113.9:5000", "GET", "/api/air?latitude=12.93&longitude=80.1", "1.1", 200),
+        None,
+    )
+    assert HideQueryStrings().filter(record)
+    assert record.getMessage() == '203.0.113.9:5000 - "GET /api/air HTTP/1.1" 200'
+    plain = logging.LogRecord("x", logging.INFO, __file__, 1, "no arguments", None, None)
+    assert HideQueryStrings().filter(plain)
+    assert plain.getMessage() == "no arguments"
+
+
+def test_the_app_keeps_urls_out_of_its_logs() -> None:
+    settings = Settings(_env_file=None, llm_provider="none", environment="test")  # type: ignore[call-arg]
+    create_app(settings)
+    create_app(settings)
+    assert logging.getLogger("uvicorn.access").filters.count(HIDE_QUERY_STRINGS) == 1
+    # httpx logs every upstream URL at INFO, searches and coordinates included.
+    assert logging.getLogger("httpx").getEffectiveLevel() == logging.WARNING

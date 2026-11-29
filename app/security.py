@@ -7,11 +7,13 @@
   Content-Length header.
 * ``RateLimitMiddleware`` - per-client sliding-window limits, with a tighter budget for the
   endpoints that call a GenAI model.
+* ``HideQueryStrings`` - keeps searches and coordinates out of the access log.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import time
 from collections import OrderedDict, deque
@@ -49,6 +51,25 @@ BASE_HEADERS: tuple[tuple[str, str], ...] = (
     ("Cross-Origin-Resource-Policy", "same-origin"),
 )
 HSTS = ("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+
+
+class HideQueryStrings(logging.Filter):
+    """Drops the query string from each path in uvicorn's access-log lines.
+
+    Searches and coordinates travel in query strings (``/api/air?latitude=...``), and a log is
+    no place for where someone is.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.split("?", 1)[0] if isinstance(arg, str) and arg.startswith("/") else arg
+                for arg in record.args
+            )
+        return True
+
+
+HIDE_QUERY_STRINGS = HideQueryStrings()
 
 
 async def send_json_error(
