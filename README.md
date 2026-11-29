@@ -22,15 +22,36 @@ and traffic exhaust it keeps out of your city.
 
 ## Contents
 
-- [Problem statement → features](#problem-statement--features)
-- [How it works](#how-it-works)
+- [Chosen vertical](#chosen-vertical) · [Problem statement → features](#problem-statement--features)
+- [Approach and logic](#approach-and-logic)
+- [How the solution works](#how-the-solution-works)
 - [The impact model](#the-impact-model)
 - [GenAI design](#genai-design)
+- [Assumptions](#assumptions)
 - [Evaluation criteria](#evaluation-criteria): [code quality](#code-quality) ·
   [security](#security) · [efficiency](#efficiency) · [testing](#testing) ·
   [accessibility](#accessibility)
 - [Run it](#run-it) · [Configuration](#configuration) · [API](#api) ·
   [Project layout](#project-layout) · [Limitations](#limitations-and-next-steps)
+
+## Chosen vertical
+
+**[Challenge 6] Urban Air Quality Assistant**: *"Create a GenAI-powered assistant that helps
+families and communities navigate severe winter smog and urban air pollution. The application
+should suggest low-emission daily routines, indoor air quality hacks, and sustainable
+alternatives tailored to their location and lifestyle, while clearly explaining the direct
+impact of their choices."*
+
+**The persona.** A family in a smog-hit city in winter, such as Delhi in November: parents who
+commute, children who want to play outside, a grandparent, and often someone with asthma. They
+already know the AQI is bad. What they lack is a plan: what to change today, at what time,
+which change is worth the effort, and how much it actually helps. AirSathi is designed around
+that family. It asks about their home and routine, decides which actions apply to them, and
+shows what each choice does for their lungs and for their city's air.
+
+It works for any place in the world. Plans come in 11 languages, and Indian users also get
+India's National AQI and a community step built around resident welfare associations (RWAs)
+and the CPCB *Sameer* app.
 
 ## Problem statement → features
 
@@ -46,7 +67,50 @@ and traffic exhaust it keeps out of your city.
 | **Clearly explaining the direct impact of their choices** | Each action shows a badge such as *"−16% daily PM2.5 dose · ≈0.9 fewer cigarettes/day"* or *"−14.4 kg CO₂/week"*, plus a plain-words *"Why it matters"*. A before/after dose meter shows the effect of the whole plan, a table lists every action assessed, and the methodology lists every constant with its source. |
 | For **families and communities** | 11 Indian languages, read-aloud and print, a follow-up chat, and a *"Do it together"* slider that multiplies one household's savings across the neighbourhood. |
 
-## How it works
+## Approach and logic
+
+**Compute first, then write.** Every decision and every number comes from deterministic,
+tested Python in [`app/domain/`](app/domain). The AI never decides what is safe and never
+produces a figure. It turns the computed facts into a clear, friendly plan in the family's
+language, and answers their follow-up questions from the same facts. When no AI is available,
+the same facts drive a rules-based plan, so the assistant works with or without an API key.
+
+The logic runs in four steps:
+
+1. **Read the context.**
+   - *Air:* the live AQI and the next 24 hours of forecast for the chosen place, including its
+     two cleanest 2-hour windows between 6 AM and 10 PM and its smoggiest 3-hour stretch.
+   - *Household:* who lives there, and how they commute, cook, heat, exercise and filter their
+     air.
+2. **Pick candidate actions.** The rules below decide which actions apply to this family
+   today.
+3. **Measure each one.** The impact model simulates the household's day with and without each
+   action. An action that lowers neither the family's PM2.5 dose nor their CO₂ is dropped, and
+   the rest are ranked by measured effect.
+4. **Explain.** The AI (or the rules engine) turns the remaining actions into a time-stamped
+   routine, indoor hacks and sustainable swaps, each carrying its computed impact.
+
+### Decision rules
+
+| When the context shows… | AirSathi decides to… |
+|---|---|
+| Outdoor exercise, and even today's cleanest hours stay above US AQI 200 | Move the workout indoors today |
+| Outdoor exercise, and the cleanest window is at least 5% cleaner than the usual time | Move the workout to the cleanest window |
+| A commute where a mask is practical (two-wheeler, auto-rickshaw, bus, metro, cycling or walking), AQI above 100, and no N95 yet | Recommend a well-fitted N95 for the trip |
+| A commute by car, two-wheeler or auto-rickshaw | Suggest cycling if the trip is 4 km or less and the AQI is 150 or below. Otherwise suggest the metro, a suburban train or a bus, with an N95 above AQI 100 |
+| A car commute | Also offer carpooling, shown with its own impact but not added to the plan total |
+| Any private-vehicle commute | Combine errands into one trip and stop idling |
+| No air purifier at home | Suggest a HEPA purifier in the bedroom, or a low-cost DIY box-fan filter |
+| Smoking indoors, incense or mosquito coils, wood or coal heating, or biomass or kerosene cooking | Remove that indoor source: a smoke-free home, no incense or coils, safer heating, LPG or induction cooking |
+| Any home | Seal gaps (kept only when it lowers the dose), wet-mop instead of sweeping, air out only in the cleanest hours, and never burn leaves or rubbish |
+| Children, seniors, someone with asthma, COPD or heart disease, or a pregnancy | Name who is most at risk and give the sensitive-group advice for today's AQI category |
+| A smoggiest stretch in the forecast | Add a "stay in during the smoggiest hours" step at that time |
+| A place in India | Add India's National AQI and a community step: a no-burning pledge with the RWA or school, and reporting fires through CPCB's *Sameer* app |
+
+The thresholds are named constants in [`app/domain/impact.py`](app/domain/impact.py), and the
+rules are unit-tested in `tests/test_impact.py` and `tests/test_rules_plan.py`.
+
+## How the solution works
 
 ```mermaid
 flowchart LR
@@ -123,6 +187,41 @@ one is folded into the plan total.
 - **Graceful degradation.** If the key is missing, the provider fails, the model refuses or the
   output is invalid, the user still gets a complete, sensible plan from the rules engine. That
   fallback is not cached, so the next request retries the AI.
+
+## Assumptions
+
+- **The forecast stands in for the air at home.** Open-Meteo's CAMS forecasts, on a roughly
+  10–40 km grid, represent the air outside the family's home. They are model estimates, not
+  readings from the nearest street sensor.
+- **The AQI shown.** The headline US AQI is Open-Meteo's own index when it is available.
+  Otherwise AirSathi computes it from the 24-hour mean PM2.5, using the EPA breakpoints in force
+  since May 2024. India's NAQI uses CPCB's breakpoints for 24-hour PM2.5 and PM10.
+- **A typical day.** Eight hours asleep in the bedroom, the commute (round trip, averaged over
+  the week and capped at 6 hours), any exercise, and the rest of the day at home with the
+  windows shut, as families do in smog season.
+- **One representative adult.** Doses use adult breathing rates. Children, seniors and people
+  with a condition change the advice and the risk note, but their doses are not modelled
+  separately.
+- **Homes.** Rooms are 35 m³, purifiers deliver half their rated CADR in real use, and indoor
+  sources take mid-range values from household air-pollution studies.
+- **Masks.** A mask counts only while travelling in a mode where wearing one is realistic (not
+  inside a car). Real-world protection allows for leakage: N95 80%, surgical 40%, cloth 15%.
+- **Commutes.** Each mode has a typical city speed and in-cabin exposure. CO₂ per passenger-km
+  comes from IPCC fuel factors with typical Indian fuel economy and occupancy.
+- **Cigarettes are a yardstick.** Breathing 22 µg/m³ of PM2.5 for 24 hours ≈ one cigarette
+  (Berkeley Earth). The comparison helps people grasp the dose; it is not a medical
+  equivalence.
+- **Community totals.** The *"Do it together"* slider assumes every household makes the same
+  commute switch and saves the same CO₂ and vehicle-km as yours. Yearly totals use 52 weeks.
+- **Self-reported answers.** The app trusts what the family enters. Answers are saved only in
+  the browser (`localStorage`). The server has no database or accounts. It keeps only
+  short-lived in-memory caches: air data for 15 minutes, plans for 30 minutes and place searches
+  for a day.
+- **Not medical advice.** Advice follows public AQI-category guidance. Anyone with asthma, COPD,
+  heart disease or a pregnancy should follow their own doctor's plan, and the app says so.
+
+[Limitations and next steps](#limitations-and-next-steps) lists what these assumptions leave
+out.
 
 ## Evaluation criteria
 
