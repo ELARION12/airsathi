@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import itertools
+import time
 from typing import Any
 
 import httpx
@@ -578,14 +578,14 @@ async def test_reverse_errors(upstream: Upstream) -> None:
 async def test_nominatim_calls_are_spaced_out(upstream: Upstream) -> None:
     upstream.geocode_status = 503  # only Nominatim requests are timed below
     geo = service(upstream, nominatim_interval=0.25)
+    started = time.monotonic()
     await asyncio.gather(geo.search("Pune"), geo.search("Chennai"), geo.search("Delhi"))
-    times = [
-        t for r, t in zip(upstream.requests, upstream.times, strict=True) if r.url.host == NOMINATIM
-    ]
-    assert len(times) == 3
-    # Times are taken when a request arrives, a little after its slot, and the first one has no
-    # wait to absorb delays (CI under coverage is slow), so allow 50 ms. Unspaced calls are ~0 s.
-    assert all(later - earlier >= 0.2 for earlier, later in itertools.pairwise(times))
+    elapsed = time.monotonic() - started
+    assert upstream.count(NOMINATIM) == 3
+    # Three calls take three slots, so the last can't start until two intervals after the
+    # first. (When requests *arrive* depends on the machine's speed; this bound doesn't.)
+    # Without the spacing, all three would be done in a few milliseconds.
+    assert elapsed >= 0.49
 
 
 async def test_busy_nominatim_is_skipped_not_queued(upstream: Upstream) -> None:
