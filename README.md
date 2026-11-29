@@ -378,7 +378,9 @@ Built to WCAG 2.2 AA practices, and checked by automated tests in
   colour in both themes was checked at ≥ 4.5:1.
 - **Motion.** Small animations only: sections rise into view, the compass needle settles once,
   and the AQI ring fills. They all switch off with `prefers-reduced-motion`.
-- **Language.** Plans in 11 languages with correct `lang` and `dir` (Urdu is right-to-left), and
+- **Language.** The language picker sits beside the steps, so it can change on any step; a plan
+  on screen is rewritten in the new language. Plans come in 11 languages with correct `lang` and
+  `dir` (Urdu is right-to-left), and
   **read aloud in every one of them**. The app uses the browser's own voice when it has one for
   the plan's language. When it hasn't (desktop Chrome has no Tamil voice, for one), the server
   reads the plan with [eSpeak NG](https://github.com/espeak-ng/espeak-ng), a free speech engine

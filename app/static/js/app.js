@@ -209,8 +209,12 @@ async function selectPlace(place, { focus = true, note = "" } = {}) {
 
 // ------------------------------------------------------------------ plan
 
-async function buildPlan(event) {
-  event.preventDefault();
+/**
+ * Build the plan from the household form. A `rewrite` is a plan on screen being rewritten in a
+ * newly picked language: it leaves the reader where they are, with focus still on the picker.
+ */
+async function buildPlan(event, { rewrite = false } = {}) {
+  event?.preventDefault();
   const form = $("profile-form");
   if (!form.checkValidity()) {
     form.reportValidity();
@@ -224,22 +228,39 @@ async function buildPlan(event) {
   save({ profile, language });
   state.busy = true;
   setBusy(button, true);
-  setStatus("plan-status", "Building your personalised plan. AI plans can take up to 30 seconds…");
+  stopSpeaking(); // a new plan replaces the one being read
+  const building = "Building your personalised plan. AI plans can take up to 30 seconds…";
+  setStatus("plan-status", building);
+  setStatus("plan-panel-status", building); // seen when a plan on screen is being rewritten
+  if (rewrite) setStatus("language-status", `Rewriting your plan in ${languageName(language)}…`);
   try {
     const response = await api.plan({ location: state.place, profile, language });
     state.plan = response.plan;
     renderPlan(response, { requestedLanguage: language, rtl: RTL_LANGUAGES.includes(response.plan.language) });
     state.lastImpact = response.impact;
     updateCommunity();
-    selectTab($("tab-routine"));
-    showStep("plan", { focus: true });
+    if (!rewrite) {
+      selectTab($("tab-routine"));
+      showStep("plan", { focus: true });
+    }
+    setStatus("plan-panel-status", "");
     setStatus("plan-status", "Your plan is ready.", "ok");
+    if (rewrite) setStatus("language-status", `Your plan is now in ${languageName(language)}.`);
   } catch (error) {
     setStatus("plan-status", error.message, "error");
+    setStatus("plan-panel-status", error.message, "error");
+    if (rewrite) setStatus("language-status", error.message, "error");
   } finally {
     state.busy = false;
     setBusy(button, false);
   }
+  // The language was changed while this plan was being built: rewrite it in the latest choice.
+  if (state.plan && currentLanguage() !== language) rewritePlan();
+}
+
+/** Rewrite the plan on screen in the language just picked. */
+function rewritePlan() {
+  if (state.plan && $("profile-form").checkValidity()) buildPlan(null, { rewrite: true });
 }
 
 function updateCommunity() {
@@ -258,7 +279,7 @@ function stopSpeaking() {
   window.speechSynthesis?.cancel();
   serverClip?.pause();
   serverClip = null;
-  setStatus("speech-status", "");
+  setStatus("plan-panel-status", "");
   const button = $("speak-button");
   button.setAttribute("aria-pressed", "false");
   button.querySelector(".label").textContent = "Read aloud";
@@ -302,7 +323,7 @@ async function speakOnServer(language) {
   const run = speechRun;
   showSpeaking();
   setStatus(
-    "speech-status",
+    "plan-panel-status",
     `This browser has no ${languageName(language)} voice, so AirCompass's own voice is reading. It sounds robotic.`,
   );
   const parts = speechParts(planSpeech(state.plan));
@@ -324,7 +345,7 @@ async function speakOnServer(language) {
   } catch (error) {
     if (run !== speechRun) return;
     stopSpeaking();
-    setStatus("speech-status", `Read-aloud stopped: ${error.message}`, "error");
+    setStatus("plan-panel-status", `Read-aloud stopped: ${error.message}`, "error");
   }
 }
 
@@ -370,7 +391,7 @@ function toggleSpeech() {
     stopSpeaking();
     if (event.error !== "interrupted" && event.error !== "canceled") {
       setStatus(
-        "speech-status",
+        "plan-panel-status",
         `Read-aloud stopped because the browser's voice failed (${event.error}). Please try again.`,
         "error",
       );
@@ -452,6 +473,16 @@ function init() {
   for (const button of document.querySelectorAll("[data-step]")) {
     button.addEventListener("click", () => showStep(button.dataset.step, { focus: true }));
   }
+  // The language picker sits beside the steps, so it can change on any step. A plan on
+  // screen is rewritten in the new language; otherwise the next plan and answers use it.
+  // Arrow keys on a closed list change the language one step at a time, so the rewrite waits
+  // until the choice has settled: one plan is built, not one per language passed on the way.
+  let languageTimer = 0;
+  $("language").addEventListener("change", () => {
+    save({ language: currentLanguage() });
+    clearTimeout(languageTimer);
+    if (state.plan) languageTimer = setTimeout(rewritePlan, 800);
+  });
   $("search-form").addEventListener("submit", searchPlaces);
   $("geo-button").addEventListener("click", useMyLocation);
   $("profile-form").addEventListener("submit", buildPlan);

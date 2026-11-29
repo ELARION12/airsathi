@@ -47,13 +47,32 @@
   <main id="main" class="wrap" tabindex="-1">
     <noscript><p class="notice">AirCompass needs JavaScript to fetch live air-quality data.</p></noscript>
 
-    <div class="steps" role="tablist" aria-label="Steps">
-      <button type="button" role="tab" id="tab-location" aria-controls="location" aria-selected="true"><span class="step" aria-hidden="true">1</span> Your place</button>
-      <button type="button" role="tab" id="tab-air" aria-controls="air" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">2</span> Air now</button>
-      <button type="button" role="tab" id="tab-household" aria-controls="household" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">3</span> Household</button>
-      <button type="button" role="tab" id="tab-plan" aria-controls="plan" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">4</span> Your plan</button>
-      <button type="button" role="tab" id="tab-ask" aria-controls="ask" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">5</span> Ask</button>
-      <button type="button" role="tab" id="tab-method" aria-controls="method" aria-selected="false" tabindex="-1">How it works</button>
+    <div class="stepbar">
+      <div class="steps" role="tablist" aria-label="Steps">
+        <button type="button" role="tab" id="tab-location" aria-controls="location" aria-selected="true"><span class="step" aria-hidden="true">1</span> Your place</button>
+        <button type="button" role="tab" id="tab-air" aria-controls="air" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">2</span> Air now</button>
+        <button type="button" role="tab" id="tab-household" aria-controls="household" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">3</span> Household</button>
+        <button type="button" role="tab" id="tab-plan" aria-controls="plan" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">4</span> Your plan</button>
+        <button type="button" role="tab" id="tab-ask" aria-controls="ask" aria-selected="false" tabindex="-1" hidden><span class="step" aria-hidden="true">5</span> Ask</button>
+        <button type="button" role="tab" id="tab-method" aria-controls="method" aria-selected="false" tabindex="-1">How it works</button>
+      </div>
+      <div class="lang-picker">
+        <label for="language"><span aria-hidden="true">🌐</span> Language <span class="visually-hidden">for your plan and answers</span></label>
+        <select id="language" name="language">
+          <option value="en" selected>English</option>
+          <option value="hi" lang="hi">हिन्दी (Hindi)</option>
+          <option value="bn" lang="bn">বাংলা (Bengali)</option>
+          <option value="mr" lang="mr">मराठी (Marathi)</option>
+          <option value="ta" lang="ta">தமிழ் (Tamil)</option>
+          <option value="te" lang="te">తెలుగు (Telugu)</option>
+          <option value="kn" lang="kn">ಕನ್ನಡ (Kannada)</option>
+          <option value="gu" lang="gu">ગુજરાતી (Gujarati)</option>
+          <option value="pa" lang="pa">ਪੰਜਾਬੀ (Punjabi)</option>
+          <option value="ml" lang="ml">മലയാളം (Malayalam)</option>
+          <option value="ur" lang="ur" dir="rtl">اردو (Urdu)</option>
+        </select>
+        <p id="language-status" class="visually-hidden" role="status" aria-live="polite"></p>
+      </div>
     </div>
 
     <!-- 1. Location -->
@@ -231,21 +250,6 @@
           </div>
         </fieldset>
 
-        <div class="field narrow"><label for="language">Language for your plan</label>
-          <select id="language" name="language">
-            <option value="en" selected>English</option>
-            <option value="hi" lang="hi">हिन्दी (Hindi)</option>
-            <option value="bn" lang="bn">বাংলা (Bengali)</option>
-            <option value="mr" lang="mr">मराठी (Marathi)</option>
-            <option value="ta" lang="ta">தமிழ் (Tamil)</option>
-            <option value="te" lang="te">తెలుగు (Telugu)</option>
-            <option value="kn" lang="kn">ಕನ್ನಡ (Kannada)</option>
-            <option value="gu" lang="gu">ગુજરાતી (Gujarati)</option>
-            <option value="pa" lang="pa">ਪੰਜਾਬੀ (Punjabi)</option>
-            <option value="ml" lang="ml">മലയാളം (Malayalam)</option>
-            <option value="ur" lang="ur" dir="rtl">اردو (Urdu)</option>
-          </select></div>
-
         <button type="submit" id="plan-button" class="btn primary large">Build my plan</button>
         <p id="plan-status" class="status" role="status" aria-live="polite"></p>
       </form>
@@ -261,7 +265,7 @@
           <button type="button" id="print-button" class="btn"><span aria-hidden="true">🖨️</span> Print</button>
         </div>
       </div>
-      <p id="speech-status" class="status" role="status" aria-live="polite"></p>
+      <p id="plan-panel-status" class="status" role="status" aria-live="polite"></p>
 
       <div id="plan-body">
         <div class="plan-summary">
