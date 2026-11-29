@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from app.config import Settings
 from app.schemas import LLMPlan
 from app.services.llm import (
+    BACKUP_TIMEOUT_SECONDS,
     CLAUDE_BETAS,
     PLAN_MAX_TOKENS,
     AnthropicClient,
@@ -70,8 +71,10 @@ def claude(parse: FakeCall | None = None, create: FakeCall | None = None) -> Ant
     return client
 
 
-def gemini(generate: FakeCall) -> GeminiClient:
-    client = GeminiClient("test-key", model="gemini-flash-latest", timeout=5)
+def gemini(generate: FakeCall, fallback_model: str | None = None) -> GeminiClient:
+    client = GeminiClient(
+        "test-key", model="gemini-3.5-flash-lite", timeout=5, fallback_model=fallback_model
+    )
     client._client = SimpleNamespace(  # type: ignore[assignment]
         aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate), aclose=FakeCall())
     )
@@ -227,6 +230,80 @@ async def test_gemini_close() -> None:
     assert len(client._client.aio.aclose.calls) == 1  # type: ignore[attr-defined]
 
 
+# ------------------------------------------------------------------ Gemini backup model
+
+BACKUP = "gemini-3.1-flash-lite"
+
+
+class FakeSequence(FakeCall):
+    """An async SDK method that returns or raises each preset outcome in turn."""
+
+    def __init__(self, *outcomes: Any) -> None:
+        super().__init__()
+        self.outcomes = list(outcomes)
+
+    async def __call__(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+async def test_gemini_plan_retries_once_on_the_backup_model(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    plan = make_llm_plan()
+    generate = FakeSequence(GEMINI_ERROR, SimpleNamespace(parsed=plan, text=None))
+    with caplog.at_level(logging.WARNING):
+        assert await gemini(generate, BACKUP).generate_plan("system", "prompt") is plan
+    main, backup = generate.calls
+    assert (main["model"], backup["model"]) == ("gemini-3.5-flash-lite", BACKUP)
+    assert backup["contents"] == main["contents"] == "prompt"
+    assert backup["config"].response_schema is LLMPlan
+    assert main["config"].http_options is None  # the main model keeps the client's own limit
+    assert backup["config"].http_options.timeout == 5_000  # capped at the client's 5 s
+    assert f"trying backup model {BACKUP}" in caplog.text
+
+
+async def test_gemini_answer_uses_the_backup_model_after_a_network_error() -> None:
+    generate = FakeSequence(httpx2.ConnectError("refused"), SimpleNamespace(text="Stay in."))
+    assert await gemini(generate, BACKUP).answer("sys", MESSAGES) == "Stay in."
+    assert [call["model"] for call in generate.calls] == ["gemini-3.5-flash-lite", BACKUP]
+
+
+async def test_gemini_names_both_models_when_the_backup_also_fails() -> None:
+    quota = genai_errors.APIError(
+        429, {"error": {"message": "quota", "status": "RESOURCE_EXHAUSTED"}}
+    )
+    generate = FakeSequence(GEMINI_ERROR, quota)
+    expected = (
+        r"gemini-3\.5-flash-lite: APIError \(HTTP 503\); "
+        r"gemini-3\.1-flash-lite: APIError \(HTTP 429\)"
+    )
+    with pytest.raises(LLMError, match=expected) as caught:
+        await gemini(generate, BACKUP).generate_plan("s", "p")
+    assert caught.value.__cause__ is quota
+
+
+async def test_gemini_without_a_backup_tries_only_once() -> None:
+    generate = FakeSequence(GEMINI_ERROR)
+    with pytest.raises(LLMError, match=r"gemini-3\.5-flash-lite: APIError \(HTTP 503\)\)$"):
+        await gemini(generate).answer("sys", MESSAGES)
+    assert len(generate.calls) == 1
+
+
+def test_gemini_backup_time_limit_is_capped() -> None:
+    client = GeminiClient("k", model="main", timeout=60, fallback_model="backup")
+    assert client._backup_http_options.timeout == int(BACKUP_TIMEOUT_SECONDS * 1000)
+
+
+@pytest.mark.parametrize("backup", [None, "", "   ", "gemini-3.5-flash-lite"])
+def test_gemini_backup_is_off_when_blank_or_the_main_model(backup: str | None) -> None:
+    client = GeminiClient("k", model="gemini-3.5-flash-lite", timeout=5, fallback_model=backup)
+    assert client.fallback_model is None
+
+
 # ------------------------------------------------------------------ real SDKs, offline
 
 
@@ -243,7 +320,9 @@ async def test_real_sdks_map_an_unreachable_provider_to_llm_error() -> None:
     # httpx2, so an unreachable Gemini escaped as httpx2.ConnectError and failed the request
     # with a 500 instead of falling back to the rules engine.
     url = unreachable_url()
-    gemini_client = GeminiClient("test-key", model="gemini-flash-latest", timeout=5)
+    gemini_client = GeminiClient(
+        "test-key", model="gemini-3.5-flash-lite", timeout=5, fallback_model=BACKUP
+    )
     gemini_client._client = genai.Client(
         api_key="test-key", http_options=genai_types.HttpOptions(base_url=url, timeout=5000)
     )
@@ -272,6 +351,17 @@ def test_auto_prefers_claude_then_gemini_then_rules() -> None:
     assert isinstance(build_llm_client(settings(GEMINI_API_KEY="g")), GeminiClient)
     assert isinstance(build_llm_client(settings(GOOGLE_API_KEY="g")), GeminiClient)
     assert build_llm_client(settings()) is None
+
+
+def test_gemini_defaults_to_a_fast_model_with_a_backup() -> None:
+    default = build_llm_client(settings(GEMINI_API_KEY="g"))
+    assert isinstance(default, GeminiClient)
+    assert (default.model, default.fallback_model) == ("gemini-3.5-flash-lite", BACKUP)
+    chosen = build_llm_client(
+        settings(GEMINI_API_KEY="g", gemini_model="gemini-4-hydrogen", gemini_fallback_model="")
+    )
+    assert isinstance(chosen, GeminiClient)
+    assert (chosen.model, chosen.fallback_model) == ("gemini-4-hydrogen", None)
 
 
 def test_explicit_provider_choice() -> None:

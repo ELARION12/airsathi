@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 CLAUDE_BETAS = ["server-side-fallback-2026-07-01"]
 PLAN_MAX_TOKENS = 16_000
 ANSWER_MAX_TOKENS = 4_000
+BACKUP_TIMEOUT_SECONDS = 25.0  # upper limit for the Gemini backup model's single attempt
 
 # google-genai doesn't wrap transport failures (refused connections, timeouts) in its own error
 # type, and it sends through httpx2 or httpx depending on what is installed: catch all three so
@@ -126,15 +127,56 @@ class AnthropicClient:
 
 
 class GeminiClient:
-    """Gemini via the google-genai SDK, using a response schema for plans."""
+    """Gemini via the google-genai SDK, using a response schema for plans.
+
+    Popular Gemini models are sometimes overloaded (HTTP 503), out of free-tier quota (429) or
+    retired (404). When the main model fails, the request is retried once on a backup model
+    before the planner falls back to the rules engine.
+    """
 
     provider = "gemini"
 
-    def __init__(self, api_key: str, *, model: str, timeout: float) -> None:
+    def __init__(
+        self, api_key: str, *, model: str, timeout: float, fallback_model: str | None = None
+    ) -> None:
         self.model = model
+        backup = (fallback_model or "").strip()
+        self.fallback_model = backup if backup and backup != model else None
+        # A shorter limit for the backup keeps a slow main attempt plus the backup inside the
+        # browser's 90-second limit for AI requests (GENAI_TIMEOUT_MS in static/js/api.js).
+        self._backup_http_options = genai_types.HttpOptions(
+            timeout=int(min(timeout, BACKUP_TIMEOUT_SECONDS) * 1000)
+        )
         self._client = genai.Client(
             api_key=api_key, http_options=genai_types.HttpOptions(timeout=int(timeout * 1000))
         )
+
+    async def _generate(
+        self, contents: str | list[genai_types.Content], config: genai_types.GenerateContentConfig
+    ) -> genai_types.GenerateContentResponse:
+        """Ask the main model, then the backup model once if the main one fails."""
+        attempts = [(self.model, config)]
+        if self.fallback_model:
+            backup_config = config.model_copy(update={"http_options": self._backup_http_options})
+            attempts.append((self.fallback_model, backup_config))
+        failures: list[str] = []
+        last_error: Exception | None = None
+        for model, model_config in attempts:
+            try:
+                return await self._client.aio.models.generate_content(
+                    model=model, contents=contents, config=model_config
+                )
+            except _GEMINI_ERRORS as exc:
+                failures.append(f"{model}: {_describe(exc)}")
+                last_error = exc
+                if len(failures) < len(attempts):
+                    logger.warning(
+                        "Gemini model %s failed (%s); trying backup model %s",
+                        model,
+                        _describe(exc),
+                        attempts[len(failures)][0],
+                    )
+        raise LLMError(f"Gemini request failed ({'; '.join(failures)})") from last_error
 
     async def generate_plan(self, system: str, prompt: str) -> LLMPlan:
         config = genai_types.GenerateContentConfig(
@@ -144,12 +186,7 @@ class GeminiClient:
             temperature=0.4,
             max_output_tokens=PLAN_MAX_TOKENS,
         )
-        try:
-            response = await self._client.aio.models.generate_content(
-                model=self.model, contents=prompt, config=config
-            )
-        except _GEMINI_ERRORS as exc:
-            raise LLMError(f"Gemini plan request failed: {_describe(exc)}") from exc
+        response = await self._generate(prompt, config)
         if isinstance(response.parsed, LLMPlan):
             return response.parsed
         try:
@@ -168,12 +205,7 @@ class GeminiClient:
         config = genai_types.GenerateContentConfig(
             system_instruction=system, temperature=0.5, max_output_tokens=ANSWER_MAX_TOKENS
         )
-        try:
-            response = await self._client.aio.models.generate_content(
-                model=self.model, contents=contents, config=config
-            )
-        except _GEMINI_ERRORS as exc:
-            raise LLMError(f"Gemini answer request failed: {_describe(exc)}") from exc
+        response = await self._generate(contents, config)
         text = (response.text or "").strip()
         if not text:
             raise LLMError("Gemini returned an empty answer")
@@ -205,8 +237,18 @@ def build_llm_client(settings: Settings) -> LLMClient | None:
             timeout=timeout,
         )
     if choice in ("auto", "gemini") and gemini_key:
-        logger.info("GenAI provider: Gemini (%s)", settings.gemini_model)
-        return GeminiClient(gemini_key, model=settings.gemini_model, timeout=timeout)
+        client = GeminiClient(
+            gemini_key,
+            model=settings.gemini_model,
+            timeout=timeout,
+            fallback_model=settings.gemini_fallback_model,
+        )
+        logger.info(
+            "GenAI provider: Gemini (%s, backup: %s)",
+            client.model,
+            client.fallback_model or "none",
+        )
+        return client
     if choice not in ("auto", "none"):
         logger.warning("LLM_PROVIDER=%s but its API key is missing; using rules only", choice)
     else:

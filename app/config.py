@@ -29,7 +29,11 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY")
     )
-    gemini_model: str = "gemini-flash-latest"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str | None = Field(
+        default="gemini-3.1-flash-lite",
+        description="Tried once when the main Gemini model fails; blank disables it.",
+    )
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
 
     # Upstream data + caching

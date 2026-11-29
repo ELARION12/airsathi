@@ -169,7 +169,9 @@ one is folded into the plan total.
   with two implementations:
   - **Claude** through the official `anthropic` SDK. It calls `beta.messages.parse` with a
     Pydantic output schema, `effort: low` for fast responses, and server-side fallbacks enabled.
-  - **Gemini** through `google-genai` with a `response_schema`.
+  - **Gemini** through `google-genai` with a `response_schema`. If the main model is
+    overloaded, out of quota or retired, the request is retried once on a backup model with a
+    shorter time limit, so the whole request still fits in the browser's 90-second limit.
 
   `LLM_PROVIDER=auto` uses whichever key is configured.
 - **Grounded generation.** Every dynamic value goes into one `<facts>` JSON block: air, household
@@ -264,14 +266,16 @@ See [SECURITY.md](SECURITY.md) for reporting.
   LLM call. This is tested.
 - **Minimal upstream calls.** One air-quality call returns current conditions plus the 72-hour
   series, and all requests share one pooled HTTP client.
-- **Low latency.** Claude runs with `effort: low`, and the deterministic engine never waits on
-  the network.
+- **Low latency and cost.** Claude runs with `effort: low`. Gemini defaults to
+  `gemini-3.5-flash-lite`, which wrote our test plan in 3.3 s (versus 35 s for
+  `gemini-4-hydrogen`) at the lowest price. The deterministic engine never waits on the
+  network.
 - **Small frontend.** The UI has no framework and no build step. Its JS, CSS and HTML total
   about 20 KB gzipped, and responses are gzip-compressed.
 
 ### Testing
 
-- **207 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
+- **217 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
   network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
   fakes that record their calls. The real Claude and Gemini SDKs are also exercised offline,
   against a local port with nothing listening, to prove a provider outage falls back to rules.
@@ -341,7 +345,7 @@ docker run --rm -p 8000:8000 --env-file .env airsathi
 | `ANTHROPIC_API_KEY` | none | Enables Claude |
 | `ANTHROPIC_MODEL` / `ANTHROPIC_EFFORT` | `claude-opus-5-5` / `low` | Claude model and effort level |
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | none | Enables Gemini |
-| `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model |
+| `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` | Gemini model, and the backup tried once if it fails (blank turns the backup off) |
 | `ENVIRONMENT` | `development` | `production` enables HSTS |
 | `ALLOWED_HOSTS` | `*` | Comma-separated Host header allow-list |
 | `RATE_LIMIT_PER_MINUTE` / `GENAI_RATE_LIMIT_PER_MINUTE` | `60` / `8` | Per-client request budgets |
