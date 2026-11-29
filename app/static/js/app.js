@@ -254,6 +254,7 @@ async function buildPlan(event, { rewrite = false } = {}) {
     const response = await api.plan({ location: state.place, profile, language });
     state.plan = response.plan;
     renderPlan(response, { requestedLanguage: language, rtl: RTL_LANGUAGES.includes(response.plan.language) });
+    prefetchSpeech();
     state.lastImpact = response.impact;
     updateCommunity();
     if (!rewrite) {
@@ -336,6 +337,27 @@ async function playClip(blob) {
  * for its language.
  * The plan goes in parts; the next part is fetched while one plays.
  */
+// The first part's audio, fetched as soon as a plan appears when the browser has no voice for
+// its language: the server's voice takes a few seconds, so Read aloud then starts at once.
+let speechPrefetch = null;
+
+function needsServerVoice(language) {
+  if (!("speechSynthesis" in window)) return true;
+  const voices = window.speechSynthesis.getVoices();
+  return voices.length > 0 && !pickVoice(voices, speechLocale(language));
+}
+
+function prefetchSpeech() {
+  speechPrefetch = null;
+  const language = state.plan?.language;
+  if (!language || !needsServerVoice(language)) return;
+  const [text] = speechParts(planSpeech(state.plan), SPEECH_MAX_CHARS, FIRST_SPEECH_CHARS);
+  if (!text) return;
+  const clip = api.speech({ text, language });
+  clip.catch(() => {}); // if it fails, Read aloud asks again
+  speechPrefetch = { text, language, clip };
+}
+
 async function speakOnServer(language) {
   stopSpeaking();
   const run = speechRun;
@@ -350,7 +372,11 @@ async function speakOnServer(language) {
     return;
   }
   try {
-    let next = api.speech({ text: parts[0], language });
+    const ready = speechPrefetch;
+    let next =
+      ready?.text === parts[0] && ready.language === language
+        ? ready.clip.catch(() => api.speech({ text: parts[0], language }))
+        : api.speech({ text: parts[0], language });
     for (let index = 0; index < parts.length; index += 1) {
       const clip = await next;
       if (run !== speechRun) return;
