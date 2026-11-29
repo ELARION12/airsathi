@@ -12,6 +12,7 @@ from typing import Literal, Protocol, TypedDict
 
 import anthropic
 import httpx
+import httpx2
 from anthropic.types.beta import BetaAssistantMessageParam, BetaUserMessageParam
 from google import genai
 from google.genai import errors as genai_errors
@@ -28,6 +29,11 @@ logger = logging.getLogger(__name__)
 CLAUDE_BETAS = ["server-side-fallback-2026-07-01"]
 PLAN_MAX_TOKENS = 16_000
 ANSWER_MAX_TOKENS = 4_000
+
+# google-genai doesn't wrap transport failures (refused connections, timeouts) in its own error
+# type, and it sends through httpx2 or httpx depending on what is installed: catch all three so
+# an unreachable Gemini falls back to the rules engine instead of failing the request.
+_GEMINI_ERRORS = (genai_errors.APIError, httpx.HTTPError, httpx2.HTTPError)
 
 
 class LLMError(RuntimeError):
@@ -142,7 +148,7 @@ class GeminiClient:
             response = await self._client.aio.models.generate_content(
                 model=self.model, contents=prompt, config=config
             )
-        except (genai_errors.APIError, httpx.HTTPError) as exc:
+        except _GEMINI_ERRORS as exc:
             raise LLMError(f"Gemini plan request failed: {_describe(exc)}") from exc
         if isinstance(response.parsed, LLMPlan):
             return response.parsed
@@ -166,7 +172,7 @@ class GeminiClient:
             response = await self._client.aio.models.generate_content(
                 model=self.model, contents=contents, config=config
             )
-        except (genai_errors.APIError, httpx.HTTPError) as exc:
+        except _GEMINI_ERRORS as exc:
             raise LLMError(f"Gemini answer request failed: {_describe(exc)}") from exc
         text = (response.text or "").strip()
         if not text:

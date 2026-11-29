@@ -2,6 +2,7 @@
 fastapi==0.165.0
 uvicorn[standard]==0.55.0
 httpx==0.29.0
+httpx2==2.16.2  # transport of the anthropic and google-genai SDKs
 pydantic==2.14.4
 pydantic-settings==2.16.3
 anthropic==2.14.0

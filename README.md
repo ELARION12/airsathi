@@ -172,9 +172,10 @@ See [SECURITY.md](SECURITY.md) for reporting.
 
 ### Testing
 
-- **203 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
+- **207 pytest tests** with **99% branch coverage**. CI fails below 90%. No test touches the
   network or a real LLM: upstreams run on `httpx.MockTransport`, and providers are replaced by
-  fakes that record their calls.
+  fakes that record their calls. The real Claude and Gemini SDKs are also exercised offline,
+  against a local port with nothing listening, to prove a provider outage falls back to rules.
 - **15 `node:test` tests** cover the frontend logic: contrast maths, form parsing and clamping,
   window labels, the community calculator and speech text.
 - **Coverage spans every layer.**
@@ -184,7 +185,8 @@ See [SECURITY.md](SECURITY.md) for reporting.
   - HTTP stack: validation, rate limits, body limits, host checks and headers.
   - UI: static accessibility and XSS checks.
 - **Regression tests for real bugs found along the way**, for example a `NaN` body that used to
-  cause a 500, and text clipping that dropped a whole word.
+  cause a 500, a Gemini network error that escaped the fallback (the SDK raises `httpx2`
+  errors, not `httpx` ones), and text clipping that dropped a whole word.
 
 ```bash
 pip install -r requirements-dev.txt

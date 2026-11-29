@@ -1,8 +1,9 @@
-"""GenAI provider adapters (SDKs replaced by fakes) and provider selection."""
+"""GenAI provider adapters (SDKs replaced by fakes, plus the real SDKs offline) and selection."""
 
 from __future__ import annotations
 
 import logging
+import socket
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,7 +11,9 @@ import anthropic
 import httpx
 import httpx2
 import pytest
+from google import genai
 from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 from pydantic import ValidationError
 
 from app.config import Settings
@@ -188,6 +191,7 @@ async def test_gemini_plan_falls_back_to_parsing_text() -> None:
         (SimpleNamespace(parsed=None, text=None), None),
         (None, GEMINI_ERROR),
         (None, httpx.ReadTimeout("slow")),
+        (None, httpx2.ConnectError("refused")),
     ],
 )
 async def test_gemini_plan_failures(result: Any, error: Exception | None) -> None:
@@ -204,7 +208,13 @@ async def test_gemini_answer_maps_roles() -> None:
 
 
 @pytest.mark.parametrize(
-    ("result", "error"), [(SimpleNamespace(text="   "), None), (None, GEMINI_ERROR)]
+    ("result", "error"),
+    [
+        (SimpleNamespace(text="   "), None),
+        (None, GEMINI_ERROR),
+        (None, httpx.ReadTimeout("slow")),
+        (None, httpx2.ConnectError("refused")),
+    ],
 )
 async def test_gemini_answer_failures(result: Any, error: Exception | None) -> None:
     with pytest.raises(LLMError):
@@ -215,6 +225,38 @@ async def test_gemini_close() -> None:
     client = gemini(FakeCall())
     await client.aclose()
     assert len(client._client.aio.aclose.calls) == 1  # type: ignore[attr-defined]
+
+
+# ------------------------------------------------------------------ real SDKs, offline
+
+
+def unreachable_url() -> str:
+    """A localhost URL nothing listens on, so the real SDKs fail fast without any network."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+async def test_real_sdks_map_an_unreachable_provider_to_llm_error() -> None:
+    # Regression: the fakes above raised httpx errors, but google-genai really sends through
+    # httpx2, so an unreachable Gemini escaped as httpx2.ConnectError and failed the request
+    # with a 500 instead of falling back to the rules engine.
+    url = unreachable_url()
+    gemini_client = GeminiClient("test-key", model="gemini-flash-latest", timeout=5)
+    gemini_client._client = genai.Client(
+        api_key="test-key", http_options=genai_types.HttpOptions(base_url=url, timeout=5000)
+    )
+    claude_client = AnthropicClient("test-key", model="claude-opus-5-5", effort="low", timeout=5)
+    claude_client._client = anthropic.AsyncAnthropic(
+        api_key="test-key", base_url=url, max_retries=0
+    )
+    for client in (gemini_client, claude_client):
+        with pytest.raises(LLMError):
+            await client.generate_plan("system", "prompt")
+        with pytest.raises(LLMError):
+            await client.answer("system", MESSAGES)
+        await client.aclose()
 
 
 # ------------------------------------------------------------------ selection
