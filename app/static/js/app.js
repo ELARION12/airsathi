@@ -341,21 +341,58 @@ async function playClip(blob) {
 // its language: the server's voice takes a few seconds, so Read aloud then starts at once.
 let speechPrefetch = null;
 
-function needsServerVoice(language) {
-  if (!("speechSynthesis" in window)) return true;
-  const voices = window.speechSynthesis.getVoices();
-  return voices.length > 0 && !pickVoice(voices, speechLocale(language));
+// Chrome fills its voice list a moment after a page first asks for it, and until then the list is
+// empty. Handed a language it has no voice for, Chrome may then read it in another language's voice,
+// or never start; so the list is asked for when the page opens, and an empty one is waited for
+// briefly before deciding. A language with no voice in the list is read by the server.
+const VOICE_WAIT_MS = 1500;
+let voicesLoading = null;
+let voicesSettled = false;
+
+function voicesKnown() {
+  return !window.speechSynthesis || voicesSettled || window.speechSynthesis.getVoices().length > 0;
+}
+
+/** Settles when the browser's voice list has loaded, or after VOICE_WAIT_MS. */
+function loadVoices() {
+  const synth = window.speechSynthesis;
+  if (voicesKnown()) return Promise.resolve();
+  voicesLoading ??= new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      synth.removeEventListener("voiceschanged", done);
+      voicesSettled = true;
+      resolve();
+    };
+    const timer = setTimeout(done, VOICE_WAIT_MS);
+    synth.addEventListener("voiceschanged", done);
+  });
+  return voicesLoading;
+}
+
+/** Run `then` once the browser's voices are known: at once (still inside a click) when they are. */
+function withVoices(then) {
+  if (voicesKnown()) then();
+  else loadVoices().then(then);
+}
+
+/** The browser's own voice for a language, or null when the server should read it. */
+function browserVoice(language) {
+  return pickVoice(window.speechSynthesis?.getVoices() ?? [], speechLocale(language));
 }
 
 function prefetchSpeech() {
   speechPrefetch = null;
-  const language = state.plan?.language;
-  if (!language || !needsServerVoice(language)) return;
-  const [text] = speechParts(planSpeech(state.plan), SPEECH_MAX_CHARS, FIRST_SPEECH_CHARS);
-  if (!text) return;
-  const clip = api.speech({ text, language });
-  clip.catch(() => {}); // if it fails, Read aloud asks again
-  speechPrefetch = { text, language, clip };
+  const plan = state.plan;
+  if (!plan?.language) return;
+  withVoices(() => {
+    if (state.plan !== plan || browserVoice(plan.language)) return;
+    const [text] = speechParts(planSpeech(plan), SPEECH_MAX_CHARS, FIRST_SPEECH_CHARS);
+    if (!text) return;
+    const clip = api.speech({ text, language: plan.language });
+    clip.catch(() => {}); // if it fails, Read aloud asks again
+    speechPrefetch = { text, language: plan.language, clip };
+  });
 }
 
 async function speakOnServer(language) {
@@ -399,31 +436,31 @@ function toggleSpeech() {
     stopSpeaking();
     return;
   }
-  const { language } = state.plan;
-  if (!("speechSynthesis" in window)) {
-    speakOnServer(language);
-    return;
-  }
-  const locale = speechLocale(language);
-  // An empty list means the browser hasn't loaded its voices yet: let it choose one itself.
-  const voices = window.speechSynthesis.getVoices();
-  const voice = pickVoice(voices, locale);
-  if (voices.length && !voice) {
+  const plan = state.plan;
+  withVoices(() => {
+    if (state.plan === plan) readAloud(plan);
+  });
+}
+
+function readAloud(plan) {
+  const { language } = plan;
+  const voice = browserVoice(language);
+  if (!voice) {
     speakOnServer(language);
     return;
   }
   stopSpeaking();
   const run = speechRun;
   let started = false;
-  const utterance = new SpeechSynthesisUtterance(planSpeech(state.plan));
-  utterance.lang = locale;
-  if (voice) utterance.voice = voice;
+  const utterance = new SpeechSynthesisUtterance(planSpeech(plan));
+  utterance.lang = speechLocale(language);
+  utterance.voice = voice;
   utterance.onstart = () => {
     started = true;
   };
   utterance.onend = () => {
     if (run !== speechRun) return;
-    // Chrome ends at once, without starting or reporting an error, when no voice fits.
+    // A voice that ends at once, without starting or reporting an error, has failed quietly.
     if (!started) {
       speakOnServer(language);
       return;
@@ -531,6 +568,7 @@ function init() {
   $("geo-button").addEventListener("click", useMyLocation);
   $("profile-form").addEventListener("submit", buildPlan);
   $("speak-button").addEventListener("click", toggleSpeech);
+  loadVoices(); // Chrome starts loading its voices when first asked; they are ready by the first plan
   $("print-button").addEventListener("click", () => window.print());
   $("households").addEventListener("input", updateCommunity);
   $("ask-form").addEventListener("submit", ask);
