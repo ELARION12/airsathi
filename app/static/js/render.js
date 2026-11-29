@@ -130,20 +130,47 @@ export function renderAir(report) {
   );
 }
 
+// The chart is drawn at its box's own width, so its labels keep their real size on a phone as on a
+// wide screen. It is drawn again when that width changes by more than a scrollbar (its step shown,
+// a phone turned); a browser without ResizeObserver keeps the first drawing, scaled to fit.
+const drawnCharts = new WeakMap();
+const chartResizes =
+  typeof ResizeObserver === "function"
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const drawn = drawnCharts.get(entry.target);
+          const width = Math.round(entry.contentRect.width);
+          if (drawn && width > 0 && Math.abs(width - drawn.width) > 24) {
+            drawForecastChart(entry.target, drawn.points, width);
+          }
+        }
+      })
+    : null;
+
 export function renderForecastChart(container, points) {
+  const style = getComputedStyle(container);
+  const width = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  drawForecastChart(container, points, Math.round(width));
+  chartResizes?.observe(container);
+}
+
+function drawForecastChart(container, points, boxWidth) {
   container.replaceChildren();
   if (!points.length) {
+    drawnCharts.delete(container);
     container.append(el("p", { text: "No forecast available." }));
     return;
   }
-  const width = 720;
-  const height = 240;
+  drawnCharts.set(container, { points, width: Math.max(boxWidth, 0) });
+  const width = boxWidth > 0 ? boxWidth : 720; // a hidden step has no width yet: drawn again once shown
+  const height = Math.max(180, Math.round(width / 3));
   const pad = { top: 12, right: 8, bottom: 30, left: 40 };
   const innerW = width - pad.left - pad.right;
   const innerH = height - pad.top - pad.bottom;
   const yMax = niceAxisMax(Math.max(...points.map((p) => p.aqi)));
   const y = (value) => pad.top + innerH - (Math.min(value, yMax) / yMax) * innerH;
   const slot = innerW / points.length;
+  const labelEvery = slot * 3 >= 42 ? 3 : 6; // an hour label such as "11 PM" needs about 40px
 
   const root = svg("svg", {
     viewBox: `0 0 ${width} ${height}`,
@@ -169,7 +196,7 @@ export function renderForecastChart(container, points) {
     });
     bar.append(svg("title", {}, `${hourLabel(point.time)}: AQI ${point.aqi} (${band.label})`));
     root.append(bar);
-    if (index % 3 === 0) {
+    if (index % labelEvery === 0) {
       root.append(svg("text", { x: x + slot * 0.35, y: height - 10, class: "axis", "text-anchor": "middle" }, hourLabel(point.time)));
     }
   });

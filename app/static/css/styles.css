@@ -174,6 +174,15 @@ p { margin: 0 0 0.75rem; }
   font-weight: 700; border-color: var(--primary);
 }
 
+@media (max-width: 40rem), (max-height: 30rem) { /* phones, upright or sideways: the step comes into view sooner */
+  .site-header { padding: 1.25rem 0 3.75rem; }
+  .pills { display: none; } /* the tagline says the same */
+}
+@media (max-width: 40rem) {
+  .lang-picker { flex: 1 1 100%; }
+  .lang-picker select { flex: 1 1 11rem; } /* beside its label when both fit */
+}
+
 .site-footer { padding: 2rem 0 3rem; color: var(--muted); font-size: 0.95rem; }
 .site-footer p { max-width: 80ch; }
 .ai-status { font-weight: 600; }
@@ -222,7 +231,7 @@ main:focus { outline: none; }
   border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border);
 }
 .subtabs [role="tab"] {
-  min-height: 40px; padding: 0.35rem 0.95rem; border: 0; border-radius: 9px;
+  min-height: 44px; padding: 0.35rem 0.95rem; border: 0; border-radius: 9px;
   background: transparent; color: var(--text); font-weight: 700; cursor: pointer;
 }
 .subtabs [role="tab"]:hover { background: var(--surface); }
@@ -296,8 +305,10 @@ legend { font-weight: 700; padding: 0 0.45rem; }
 
 .checks { display: grid; gap: 0.25rem; margin: 0.75rem 0 0.5rem; }
 .check { display: flex; align-items: center; gap: 0.6rem; min-height: 44px; }
-.check label { margin: 0; font-weight: 400; }
-.check input { width: 1.35rem; height: 1.35rem; accent-color: var(--primary); flex-shrink: 0; }
+.check label { /* fills the row, so a tap anywhere on it ticks the box */
+  flex: 1; align-self: stretch; display: flex; align-items: center; margin: 0; font-weight: 400; cursor: pointer;
+}
+.check input { width: 1.5rem; height: 1.5rem; accent-color: var(--primary); flex-shrink: 0; }
 
 .btn {
   position: relative;
